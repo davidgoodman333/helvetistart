@@ -46,9 +46,19 @@ function planToTasks(stops: PlanStop[]): Task[] {
     formUrl: s.formUrl || "",
     formLabel: s.formLabel || "",
     formLang: s.formLang || "",
+    section: s.section === "bfh" ? "bfh" : "switzerland",
+    alert: s.alert || "",
+    caution: s.caution || "",
     pending: s.pending === true,
   }));
 }
+
+/** The two sections of the plan, as the BFH coordinators suggested. */
+type Section = "switzerland" | "bfh";
+const SECTION_LABELS: Record<Section, string> = {
+  switzerland: "In Switzerland",
+  bfh: "At BFH",
+};
 
 type Screen = "onboarding" | "loading" | "dashboard";
 
@@ -89,6 +99,12 @@ type Task = {
   formUrl?: string;
   formLabel?: string;
   formLang?: string;
+  /** Settling in Switzerland, or BFH Business School's own steps. */
+  section?: Section;
+  /** Set when the student is late for this stop (e.g. the visa lead time). */
+  alert?: string;
+  /** "Confirm with the authority" note where rules depend on the person. */
+  caution?: string;
 };
 
 const initialProfile: Profile = {
@@ -97,7 +113,7 @@ const initialProfile: Profile = {
   nationality: "",
   age: "",
   status: "Determined from citizenship",
-  university: "Bern University of Applied Sciences",
+  university: "BFH Business School",
   degree: "Exchange semester",
   canton: "Bern",
   arrival: "2026-08-24",
@@ -201,7 +217,7 @@ const onboardingCopy = [
   {
     eyebrow: "Step 2 of 3",
     title: "Tell us about your studies.",
-    body: "We’ll match your plan to your university, degree, canton, and local authorities.",
+    body: "We’ll match your plan to BFH Business School’s own steps, your type of stay and your local authorities.",
   },
   {
     eyebrow: "Step 3 of 3",
@@ -302,8 +318,9 @@ function AppHeader({
 
 // Choices shared by onboarding and the "My profile" panel, so both always match.
 const OPTIONS = {
-  university: ["Bern University of Applied Sciences", "University of Bern", "Other institution"],
-  degree: ["Bachelor’s degree", "Master’s degree", "Exchange semester", "Doctorate"],
+  // HelvetiStart is for BFH Business School only (coordinator interview, Dec 2026).
+  university: ["BFH Business School"],
+  degree: ["Exchange semester", "Double degree", "Bachelor’s degree", "Master’s degree"],
   municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
   stayLength: [
     "Up to 3 months",
@@ -584,7 +601,7 @@ function Onboarding({
                   </label>
                 </div>
                 <label>
-                  Citizenship
+                  Citizenship (as on your passport)
                   <input
                     required
                     placeholder="e.g. Croatia or German"
@@ -592,6 +609,10 @@ function Onboarding({
                     onChange={(event) => update("nationality", event.target.value)}
                   />
                 </label>
+                <p className="field-note">
+                  Your passport decides the visa and permit rules, not the country of your home
+                  university.
+                </p>
                 {profile.nationality.trim() && profile.status !== "Determined from citizenship" && (
                   <p className="citizenship-hint">
                     {detectedCountry ? `${detectedCountry} · ` : ""}
@@ -607,18 +628,13 @@ function Onboarding({
             {step === 2 && (
               <div className="form-content">
                 <h2>Your studies</h2>
-                <p>This example is tailored to international students relocating to Bern.</p>
+                <p>HelvetiStart is made for incoming students at BFH Business School in Bern.</p>
+                <div className="fixed-field">
+                  <span>University</span>
+                  <strong>BFH Business School, Bern</strong>
+                </div>
                 <label>
-                  University
-                  <select
-                    value={profile.university}
-                    onChange={(event) => update("university", event.target.value)}
-                  >
-                    <Options field="university" />
-                  </select>
-                </label>
-                <label>
-                  Programme
+                  Type of stay
                   <select
                     value={profile.degree}
                     onChange={(event) => update("degree", event.target.value)}
@@ -1203,13 +1219,23 @@ function Dashboard({
   // The first stop in plan order that isn't done yet: what to do next.
   const nextStop = stops.find((task) => !completed.includes(task.id));
 
+  // "In Switzerland" or "At BFH", or every stop. Stop numbers stay those of the whole plan.
+  const [sectionFilter, setSectionFilter] = useState<"all" | Section>("all");
+  const hasBfhSection = stops.some((task) => task.section === "bfh");
+  const sectionOf = (task: Task): Section => task.section ?? "switzerland";
+  const visibleStops = useMemo(
+    () =>
+      sectionFilter === "all" ? stops : stops.filter((task) => (task.section ?? "switzerland") === sectionFilter),
+    [stops, sectionFilter],
+  );
+
   const groupedTasks = useMemo(
     () =>
-      stops.reduce<Record<string, Task[]>>((groups, task) => {
+      visibleStops.reduce<Record<string, Task[]>>((groups, task) => {
         groups[task.phase] = [...(groups[task.phase] || []), task];
         return groups;
       }, {}),
-    [stops],
+    [visibleStops],
   );
 
   // Mark a stop complete/incomplete. On completion, ask the local AI for a
@@ -1350,11 +1376,12 @@ function Dashboard({
             <details className="verify-info">
               <summary>How we verify information</summary>
               <p>
-                Answers come only from official federal, Canton of Bern, City of Bern and BFH pages,
-                fetched from an approved list of sites. Which steps you get, and which forms, is
-                decided by fixed rules; the AI only explains them. Any figure the AI writes must
-                appear in the sources, and pages are re-checked so changes get noticed. Always
-                confirm on the linked official source.
+                Answers come only from official federal, Canton of Bern and City of Bern pages,
+                fetched from an approved list of sites, and from BFH Business School’s own
+                handbook and information sheets for incoming students. Which steps you get, which
+                forms and BFH’s deadlines are decided by fixed rules; the AI only explains them.
+                Any figure the AI writes must appear in the sources, and pages are re-checked so
+                changes get noticed. Always confirm on the linked official source.
               </p>
             </details>
           </div>
@@ -1409,6 +1436,29 @@ function Dashboard({
               </div>
               <span>Personalised for {profile.status}</span>
             </div>
+            {hasBfhSection && (
+              <div className="section-tabs" role="tablist" aria-label="Plan sections">
+                {(["all", "switzerland", "bfh"] as const).map((key) => {
+                  const inSection = key === "all" ? stops : stops.filter((task) => sectionOf(task) === key);
+                  const done = inSection.filter((task) => completed.includes(task.id)).length;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={sectionFilter === key}
+                      className={`section-tab ${sectionFilter === key ? "active" : ""}`}
+                      onClick={() => setSectionFilter(key)}
+                    >
+                      {key === "all" ? "All steps" : SECTION_LABELS[key]}
+                      <span>
+                        {done}/{inSection.length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {plan?.note && (
               <div className="plan-note">
                 <strong>{plan.unsupported ? "Not available yet" : "No personalised plan"}</strong>
@@ -1452,8 +1502,12 @@ function Dashboard({
                         <div className="task-copy">
                           <div className="task-summary">
                             <div>
-                              <span className="stop-number">Stop {task.id}</span>
+                              <span className="stop-number">
+                                Stop {task.id}
+                                {hasBfhSection && sectionFilter === "all" && ` · ${SECTION_LABELS[sectionOf(task)]}`}
+                              </span>
                               <h3>{task.title}</h3>
+                              {task.alert && !isDone && <p className="task-alert">{task.alert}</p>}
                             </div>
                             <div className="task-meta">
                               <span>{task.deadline}</span>
@@ -1467,6 +1521,12 @@ function Dashboard({
                                 <p className="personalised-because">
                                   <span>For you</span>
                                   {task.personalisedBecause}
+                                </p>
+                              )}
+                              {task.caution && (
+                                <p className="task-caution">
+                                  <span>Check before you act</span>
+                                  {task.caution}
                                 </p>
                               )}
                               <div className="expanded-details">
@@ -1560,8 +1620,9 @@ function Dashboard({
               ))}
             </div>
             <p className="timeline-disclaimer">
-              Guidance, not legal advice. Critical details link directly to the responsible
-              authority.
+              Guidance, not legal advice. Rules can change and depend on your situation: always
+              confirm critical details with the responsible authority or BFH’s International
+              Office (international.business@bfh.ch).
             </p>
           </section>
         </section>
@@ -1979,15 +2040,15 @@ function ProfilePanel({
           </label>
         </div>
         <label>
-          Citizenship
+          Citizenship (as on your passport)
           <input value={draft.nationality} onChange={(event) => set("nationality", event.target.value)} />
         </label>
+        <div className="fixed-field">
+          <span>University</span>
+          <strong>BFH Business School, Bern</strong>
+        </div>
         <label>
-          University
-          {select("university")}
-        </label>
-        <label>
-          Programme
+          Type of stay
           {select("degree")}
         </label>
         <div className="two-columns">
@@ -2053,7 +2114,11 @@ function mergeProfile(current: Profile, saved: ApiProfile): Profile {
   const merged = { ...current };
   (Object.keys(saved) as (keyof ApiProfile)[]).forEach((key) => {
     const value = saved[key];
-    if (value) merged[key] = value;
+    // An answer that is no longer a choice (e.g. "University of Bern" or
+    // "Doctorate", from before the app became BFH Business School-only)
+    // keeps the default instead.
+    const choices = (OPTIONS as Partial<Record<string, readonly string[]>>)[key];
+    if (value && (!choices || choices.includes(value))) merged[key] = value;
   });
   return merged;
 }

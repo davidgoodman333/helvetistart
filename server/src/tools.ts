@@ -49,6 +49,9 @@ const TOPICS: Topic[] = [
   "tax",
   "household-fee",
   "departure",
+  "academic",
+  "campus",
+  "transport",
   "general",
 ];
 
@@ -106,7 +109,7 @@ export const TOOLS: Tool[] = [
   {
     name: "search_sources",
     description:
-      "Search the official Swiss sources (federal, Canton of Bern, City of Bern, the student's university) and the coordinator notes. Returns numbered passages you can cite. Use it when the CONTEXT you were given doesn't contain what the question asks about.",
+      "Search the official Swiss sources (federal, Canton of Bern, City of Bern), BFH Business School's own information for incoming students (handbook, Welcome Days, information sheets: IS-Academia, modules, Learning Agreement, exams, SEMP, BFH card, library, living costs, transport) and the coordinator notes. Returns numbered passages you can cite. Use it when the CONTEXT you were given doesn't contain what the question asks about.",
     parameters: {
       type: "object",
       properties: {
@@ -151,7 +154,9 @@ export const TOOLS: Tool[] = [
       if (!audience) return [];
       return planSteps(context.profile, audience).map((step) => ({
         step: step.title,
+        section: step.section === "bfh" ? "At BFH Business School" : "In Switzerland",
         phase: step.phase,
+        ...(step.fixedDeadline ? { due: step.fixedDeadline } : {}),
         why: step.reason,
         covers: step.brief,
       }));

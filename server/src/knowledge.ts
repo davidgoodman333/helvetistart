@@ -260,16 +260,22 @@ export type RetrievedChunk = {
   score: number;
   /** Set when the passage is from one university's own pages. */
   institution?: string | null;
+  /** A local document's public page (sources.ts `link`), for showing and citing. */
+  link?: string;
 };
 
-/** The host university a profile names, when HelvetiStart has that university's own pages. */
-export function institutionFor(university?: unknown): Institution | null {
-  if (university === "Bern University of Applied Sciences") return "bfh";
-  if (university === "University of Bern") return "unibe";
-  return null; // another institution -> no filter
+/** The page a student can open for a passage: its own web URL, or a local note's public link. */
+export function publicUrl(c: { url: string; link?: string }): string {
+  if (c.url.startsWith("https://")) return c.url;
+  return c.link?.startsWith("https://") ? c.link : "";
 }
 
+export { institutionFor } from "./sources.js";
+
+const sourceLinks = new Map(SOURCES.filter((src) => src.link).map((src) => [src.id, src.link!]));
+
 type ChunkRow = {
+  source_id: string;
   title: string;
   url: string;
   topic: string;
@@ -357,7 +363,7 @@ function loadChunks(
   if (!chunkCache) {
     const rows = db
       .prepare(
-        `SELECT title, url, topic, applies_to, authority, institution, text, embedding
+        `SELECT source_id, title, url, topic, applies_to, authority, institution, text, embedding
            FROM kb_chunks WHERE embed_model = ? ORDER BY source_id, chunk_index`,
       )
       .all(EMBED_MODEL) as ChunkRow[];
@@ -417,6 +423,7 @@ const toRetrieved = (c: LoadedChunk, score: number): RetrievedChunk => ({
   authority: c.authority,
   score,
   institution: c.institution,
+  link: sourceLinks.get(c.source_id),
 });
 
 /**

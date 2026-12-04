@@ -32,6 +32,7 @@ import {
   chunkKey,
   institutionFor,
   kbStatus,
+  publicUrl,
   retrievePerQuery,
   RetrievedChunk,
 } from "./knowledge.js";
@@ -48,8 +49,6 @@ type Audience = "eu" | "non-eu";
 // --- Prompt helpers (shared with the chat in index.ts) -----------------------
 
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-
-export const isWebUrl = (url: string) => url.startsWith("https://");
 
 // Summarise a profile for prompts. This text is only ever sent to the LOCAL
 // model, never over the network.
@@ -93,8 +92,8 @@ export function buildContext(chunks: RetrievedChunk[], firstNumber = 1): string 
           : c.authority === "student"
             ? "STUDENT'S OWN DOCUMENT"
             : "OFFICIAL SOURCE";
-      const where = isWebUrl(c.url)
-        ? c.url
+      const where = publicUrl(c)
+        ? publicUrl(c)
         : c.authority === "student"
           ? "uploaded by the student, no link"
           : "internal notes, no link";
@@ -105,13 +104,14 @@ export function buildContext(chunks: RetrievedChunk[], firstNumber = 1): string 
 
 // Sources behind an answer (for the UI), one entry per page. `refs` holds every
 // context number that came from that page, so "[4]" in the answer can always be
-// found in the list. Local notes have no link, so they come back with an empty url.
+// found in the list. A local note shows its public page (sources.ts `link`);
+// notes without one come back with an empty url.
 export function sourceList(chunks: RetrievedChunk[]) {
   const byUrl = new Map<string, { n: number; refs: number[]; title: string; url: string }>();
   chunks.forEach((c, i) => {
     const existing = byUrl.get(c.url);
     if (existing) existing.refs.push(i + 1);
-    else byUrl.set(c.url, { n: i + 1, refs: [i + 1], title: c.title, url: isWebUrl(c.url) ? c.url : "" });
+    else byUrl.set(c.url, { n: i + 1, refs: [i + 1], title: c.title, url: publicUrl(c) });
   });
   return [...byUrl.values()];
 }
@@ -269,6 +269,7 @@ const PHASE_TIMING: Record<string, string> = {
   "Before you arrive": "Before arrival",
   "Before you start a job": "Before you start work",
   "Settling in": "When you need it",
+  "During the semester": "During the semester",
   "Each year": "Before your permit runs out",
   "Before you leave": "Before you leave Switzerland",
 };
@@ -296,6 +297,8 @@ function resolveDeadline(
   facts: Fact[],
   arrival: string,
 ): string {
+  // 0. A date the rules worked out from BFH's calendar or the visa lead time.
+  if (step.fixedDeadline) return step.fixedDeadline;
   // 1. An approved key fact states this step's deadline: the code writes it.
   for (const id of step.deadlineFacts ?? []) {
     const qs = quantities(facts.find((f) => f.id === id)?.value ?? "");
@@ -347,6 +350,8 @@ function supportedDocuments(raw: unknown, evidenceText: string): string[] {
 export type PlanStop = {
   stepId: string;
   phase: string;
+  /** "switzerland" or "bfh": which section of the plan the step belongs to. */
+  section: string;
   title: string;
   why: string;
   personalisedBecause: string;
@@ -360,6 +365,10 @@ export type PlanStop = {
   formLabel: string;
   formLang: string;
   formKind: string;
+  /** Set when the student is late for this step (rules, from today's date). */
+  alert?: string;
+  /** "Confirm with the authority" note on steps whose rules depend on the person. */
+  caution?: string;
   /** True while the model is still writing this step (the text is the short default). */
   pending?: boolean;
 };
@@ -388,6 +397,7 @@ function resolveStop(
   return {
     stepId: step.id,
     phase: step.phase,
+    section: step.section,
     title: step.title,
     // The model sometimes leaves a key fact out, or states a figure that
     // contradicts one: fix both in code.
@@ -395,14 +405,16 @@ function resolveStop(
     personalisedBecause: step.reason,
     deadline: resolveDeadline(step, str(written.deadline), evidenceText, facts, str(profile.arrival)),
     time: step.time,
-    documents: supportedDocuments(written.documents, evidenceText),
-    sourceUrl: chunk && isWebUrl(chunk.url) ? chunk.url : "",
+    documents: step.noDocuments ? [] : supportedDocuments(written.documents, evidenceText),
+    sourceUrl: chunk ? publicUrl(chunk) : "",
     sourceTitle: chunk ? chunk.title : "",
     formId: form?.id ?? "",
     formUrl: form?.url ?? "",
     formLabel: form?.label ?? "",
     formLang: form?.lang ?? "",
     formKind: form?.kind ?? "",
+    ...(step.alert ? { alert: step.alert } : {}),
+    ...(step.caution ? { caution: step.caution } : {}),
   };
 }
 
@@ -544,8 +556,11 @@ export async function buildPlan(
 // the background; a student's own request always goes first.
 
 const CHOICES = {
-  university: ["Bern University of Applied Sciences", "University of Bern", "Other institution"],
-  degree: ["Exchange semester", "Master’s degree"], // the rules only tell exchange from degree
+  university: ["BFH Business School"],
+  // The rules tell exchange, double degree and (full) degree students apart.
+  degree: ["Exchange semester", "Double degree", "Master’s degree"],
+  // The travelcard step tells under 25 from 25 and over.
+  age: ["22", "30"],
   municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
   stayLength: [
     "Up to 3 months",

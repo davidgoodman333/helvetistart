@@ -98,6 +98,9 @@ Two steps, "get a phone number" and "open a bank account", have no official rule
 
 ### 6.3 Students were shown another university's pages
 
+*(Since December 2026 the app serves BFH Business School students only, and the University of Bern's pages have been removed; see 6.10. The institution filter described here remains, so another university can be added later.)*
+
+
 **Problem.** Every university page in the knowledge base was from BFH. A University of Bern student was given BFH's housing office and BFH's guide as sources.
 
 **Change.** A source can now belong to one institution. Its passages are only searched for that university's students. Students at any other institution still see everything.
@@ -163,13 +166,34 @@ A lesson from testing: with the tool guidance placed among the many rules of the
 
 Rewording the prompt alone was tried three times first and each version fixed one question and broke another. That is the pattern from section 4 again: a rule that must not come out wrong belongs in code. After the change the question was answered "No" three times out of three. Answers about less common situations can still be wrong in wording, which is why the chat tells students to confirm on the official source.
 
+### 6.10 What changed after the coordinator interview (December 2026)
+
+Two BFH Business School coordinators (incoming exchange and incoming double degree) reviewed the app, and the International Office shared the material it gives incoming students: the Incoming Exchange Student Journey handbook, the residence permit and health insurance sheets, the Mobility Factsheet, the Welcome Days presentations and the Moodle information page. The changes below follow from what they said and what that material contains.
+
+**A second section: BFH Business School's own steps.** The coordinators said the app covered Switzerland but not the university, and that a separate BFH section was worth having. Exchange and double degree students now also get nine steps from the handbook: register on IS-Academia, send the name card for the International Family, the SEMP grant, modules and the Learning Agreement, setting up the BFH account, the Welcome Days, checking modules on IS-Academia and Moodle, exams on site, and finishing the stay. The model writes their text from the BFH material like any other step. Their dates (IS-Academia by 15 May or 15 November, Welcome Days, exam period, the module-drop deadline) come from `bfh-calendar.ts`, worked out from the arrival date. That file is data, the one place to update when the office publishes a new semester. Full-degree students don't get these steps, because the handbook isn't written for them.
+
+**Warnings when a student is late.** Starting the visa or the housing search too late is the most common way things go wrong; for regular students it can mean no visa at all. The rules now compare today's date with the arrival date: a non-EU student gets "Apply by [arrival minus 3 months]" on the visa step and a warning once they are past BFH's 3–4 month lead time. Housing for non-EU students is due before the visa, because the visa application needs a rental agreement. There are also warnings for an IS-Academia deadline that has passed and for an arrival after the Welcome Days start. The warnings depend only on dates, so they are worked out in code and never shown to the model.
+
+**"Check before you act" on the critical steps.** The coordinators were clear that visa and work information must always point to the authority, "so that they don't blame you". The visa, work and insurance steps carry a fixed note, and the chat ends answers on those topics by naming the authority to confirm with. If the context doesn't cover the case (working more than 15 hours, for example), the chat says so instead of guessing.
+
+**Content the interview corrected.**
+- The canton's online insurance tool is compulsory for every student within three months and needs the AHV number from registration, so it is now the insurance steps' form. Form A was the form before.
+- EU/EFTA students in the City of Bern register online, ideally before they arrive.
+- The phone step says a Swiss number may not be needed if a home plan works in Switzerland, and mentions TWINT.
+- New steps: budget and proof of funds, travelcards, and how to answer the City of Bern tax office's letter.
+- The visa step is called "Check visa requirements…", as the coordinators suggested.
+
+**Onboarding.** The app is now for BFH Business School only. University of Bern support and its four sources were removed. "Doctorate" was removed and "Double degree" added. The citizenship field says "as on your passport", because nationality decides visa rules, not where the home university is.
+
+**The chatbot knows all of it.** The International Office's material is kept as eleven notes in `server/knowledge/bfh/`, one per topic. Each note is linked to the public BFH page a student can open to confirm it, because several of the originals are only on Moodle. BFH Business School's international page is a new web source, refreshed daily like the others. The chat can now answer about IS-Academia, SEMP amounts, Learning Agreement deadlines, exam rules, the BFH card, the library, travelcards and the tax letter. Two things were left out on purpose: the Moodle enrolment key, which is a password, and the name of the tax office clerk in the example letter.
+
 ## 7. Measuring
 
 A change to an AI system is a guess until it is measured. Two test sets were used for every decision above, and both are part of the project.
 
 **`npm run bench`** builds plans for 13 fixed student profiles and checks each one: the right steps, the right forms, no wrong forms, required figures present, every step sourced, no step citing another university. It also times each plan twice, once with nothing stored and once from stored steps, and fails any plan that takes longer than 60 seconds.
 
-**`npm run eval:retrieval`** asks 22 questions students really ask and checks whether a source that holds the answer is among the top three passages.
+**`npm run eval:retrieval`** asks 35 questions students really ask (13 of them about BFH's own procedures, added in December 2026) and checks whether a source that holds the answer is among the top three passages. On 4 December 2026, 35 of 35 had a right source in the top three, and 78% of the top-three passages were from a right source.
 
 ### Results (11 November 2026, MacBook with Apple M5 and 16 GB, Qwen3 8B)
 
@@ -206,7 +230,8 @@ The checks compare numbers, deadlines and document names with the evidence. They
 
 - **Review the key facts.** This is the most valuable thing left to do. Run `npm run facts`, compare each value with its quote, and approve or reject. All 11 extracted facts are waiting, and none is used until approved. Re-check after every rebuild that reports a changed fact. Two facts could not be extracted from the rebuilt sources at all (the deadline for applying for the insurance exemption, and what happens when insurance is taken out late); their questions may need rewording.
 - **Start Ollama with `OLLAMA_NUM_PARALLEL=2`** if plans with nothing stored should stay under a minute. It uses about 2 GB more memory.
-- **Confirm the new rules.** The four new steps and the effort estimates in `plan-rules.ts` were written from the sources and should be confirmed by a coordinator.
+- **Confirm the new rules.** The steps and effort estimates in `plan-rules.ts` were written from the sources and should be confirmed by a coordinator. Open questions from December 2026: which City of Bern form double degree students use (the exchange form or the general EU/EFTA student form), and whether double degree students apply for SEMP.
+- **Update BFH's material each semester.** When the International Office updates its handbook or sheets, edit the matching file in `server/knowledge/bfh/` and the dates in `server/src/bfh-calendar.ts`, then re-ingest those sources.
 - **Rebuild the sources regularly.** `POST /api/ingest` re-reads every source, reports which pages changed and which plan steps they feed, and re-extracts the facts.
 - **Extend the tests.** When a student gets a wrong plan or a wrong answer, add that case to the benchmark first, then fix it.
 
@@ -233,5 +258,6 @@ The checks compare numbers, deadlines and document names with the evidence. They
 | `server/scripts/plan-bench.ts` | Plan benchmark |
 | `server/scripts/retrieval-eval.ts` | Search test |
 | `server/scripts/facts-review.ts` | Fact review |
-| `server/knowledge/` | The coordinator's notes |
+| `server/src/bfh-calendar.ts` | BFH Business School's semester dates and deadlines |
+| `server/knowledge/` | The coordinator's notes; `bfh/` holds the BFH International Office's material |
 | `server/.env.example` | Every setting, with what it does |

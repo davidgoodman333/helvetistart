@@ -15,14 +15,17 @@ the official source wins.
 2. Register with the municipality where you live and apply for the residence
    permit, once you have an address. EU/EFTA exchange students who live in the
    City of Bern use the City of Bern's online form for SEMP / ISEP / exchange
-   students. Students living in another municipality register with that
-   municipality instead.
+   students, ideally before they arrive; the latest is 14 days after arrival.
+   Students living in another municipality register in person with that
+   municipality after they arrive.
 
-3. Health insurance, after registering: students who stay insured in their home
-   country (for example with a European Health Insurance Card) and do NOT work in
-   Switzerland normally submit an application for exemption from Swiss compulsory
-   health insurance to the cantonal office. Do it early after arrival; there is a
-   deadline counted from taking up residence.
+3. Health insurance, after registering: every student living in the canton of
+   Bern uses the canton's online tool (www.be.ch/onlinetoolen) within three
+   months of arriving. Students who stay insured in their home country (for
+   example with a European Health Insurance Card) and do NOT work in Switzerland
+   apply for the exemption from Swiss compulsory health insurance through it.
+   The tool needs the AHV number, which you get at the registration appointment,
+   so register early.
 
 4. Working in Switzerland is optional. Students who plan to work should check the
    rules for working before they start a job. Taking up work generally ends the

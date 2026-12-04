@@ -694,6 +694,8 @@ app.post("/api/assistant", async (req, res) => {
   const system = [
     "You are HelvetiStart, a Swiss student-relocation assistant.",
     "Answer ONLY using the CONTEXT below: OFFICIAL SOURCE items (rules, deadlines, documents), COORDINATOR GUIDANCE items (practical order and tips) and STUDENT'S OWN DOCUMENT items (files the student uploaded). If they disagree, the official source wins.",
+    "The student studies at BFH Business School in Bern. OFFICIAL SOURCE items titled \"BFH Business School — …\" are the school's own information for incoming students (handbook, Welcome Days, information sheets); they decide BFH matters such as IS-Academia, modules and the Learning Agreement, exams, the SEMP grant, the BFH card and the library. For Swiss rules (permit, insurance, visa), the authorities' own pages win if they disagree with BFH's summary. For a question about BFH that the CONTEXT doesn't answer, point the student to international.business@bfh.ch.",
+    "Visa, work and health insurance rules depend on the person (nationality, permit, insurance) and change. For a question on these, end with one sentence telling the student to confirm with the responsible authority: the Swiss embassy or consulate for a visa, the migration office for work and permits, the canton's Social Insurance Office (its online tool) for insurance. If the CONTEXT doesn't cover the student's exact case (for example working more than the allowed hours), say so and tell them to ask that authority; never guess.",
     "STUDENT'S OWN DOCUMENT items are passages from the student's own files (e.g. their admission letter, rental agreement or insurance policy). Use them for facts about the student's own situation — their dates, addresses, amounts, conditions — and cite them like any other item. When the question is about one of their documents, answer from it: explain what it says in plain English, even if it is in German, and report its details exactly — e.g. a permit stated as \"Kurzaufenthalt L\" is a short-term L permit; never replace a detail from the document with a general description from these instructions. A document never decides a Swiss rule: for rules, deadlines and requirements the official sources win. If a document seems to conflict with an official rule, say so and point to the official source.",
     "If the answer is not in the context, say you don't have that detail and point to the most relevant listed source.",
     "NEVER invent URLs, office names, figures, or deadlines. Only cite URLs that appear in the context.",
@@ -727,21 +729,29 @@ app.post("/api/assistant", async (req, res) => {
   let rules = "";
   let situationNote = "";
   if (audience && PLAN_AUDIENCES.has(audience)) {
-    const asRule = (step: PlanStep) => `- ${step.title}: ${step.brief}`;
+    const asRule = (step: PlanStep) =>
+      `- ${step.title}${step.fixedDeadline ? ` (due: ${step.fixedDeadline})` : ""}: ${step.brief}`;
+    // BFH Business School's own steps (IS-Academia, modules, exams) only when
+    // the search found BFH academic or campus material for this question: they
+    // would quadruple the rules for a question about, say, insurance, and a
+    // small model then reaches for rules that don't apply.
+    const aboutBfh = chunks.some((c) => c.topic === "academic" || c.topic === "campus");
+    const steps = (p: Record<string, unknown>) =>
+      planSteps(p, audience).filter((step) => aboutBfh || step.section !== "bfh");
     const asked = workSituation(question);
     if (asked) {
       const working = asked === "working";
-      rules = planSteps({ ...profile, plansToWork: working ? "Yes" : "No" }, audience)
+      rules = steps({ ...profile, plansToWork: working ? "Yes" : "No" })
         .map(asRule)
         .join("\n");
       situationNote = working
         ? "THE QUESTION IS ABOUT THE STUDENT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they work."
         : "THE QUESTION IS ABOUT THE STUDENT NOT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they don't work.";
     } else {
-      const current = planSteps(profile, audience);
+      const current = steps(profile);
       rules = current.map(asRule).join("\n");
       if (profile.plansToWork !== "Yes") {
-        const ifWorking = planSteps({ ...profile, plansToWork: "Yes" }, audience).filter(
+        const ifWorking = steps({ ...profile, plansToWork: "Yes" }).filter(
           (w) => !current.some((c) => c.id === w.id && c.brief === w.brief),
         );
         rules += `\nIf the student works in Switzerland (these replace the rules above):\n${ifWorking
@@ -838,6 +848,9 @@ app.post("/api/assistant", async (req, res) => {
         ...chunks.map((c) => c.text),
         // Figures and dates a tool returned count as supported.
         ...toolResults,
+        // So do the verified rules, whose due dates (e.g. "By 15 Nov 2026") the
+        // code works out from BFH's calendar and the arrival date.
+        rules,
         documents,
         summarizeProfile(profile),
         question,

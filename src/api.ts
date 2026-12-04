@@ -130,6 +130,12 @@ export type PlanStop = {
   formUrl?: string;
   formLabel?: string;
   formLang?: string;
+  /** "switzerland" or "bfh": which section of the plan the stop belongs to. */
+  section?: string;
+  /** Set when the student is late for this stop (decided by the rules). */
+  alert?: string;
+  /** "Confirm with the authority" note where rules depend on the person. */
+  caution?: string;
   /** True while the AI is still writing this stop's details. */
   pending?: boolean;
 };

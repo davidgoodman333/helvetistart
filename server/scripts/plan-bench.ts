@@ -9,8 +9,9 @@
 //   npm run bench                 (backend must be running on :3001)
 //   npm run bench -- exchange     (only scenarios whose name contains "exchange")
 //
-// Expectations come from forms.ts scopes and knowledge/coordinator-eu-exchange.md.
-// Have a coordinator confirm them before trusting the scores.
+// Expectations come from forms.ts scopes, knowledge/coordinator-*.md and the BFH
+// International Office's material (knowledge/bfh/). Have a coordinator confirm
+// them before trusting the scores.
 
 export {}; // top-level await needs this file to be a module
 
@@ -20,7 +21,7 @@ const base = {
   firstName: "Alex",
   nationality: "Croatia",
   age: "22",
-  university: "Bern University of Applied Sciences",
+  university: "BFH Business School",
   degree: "Exchange semester",
   canton: "Bern",
   arrival: "2026-08-24",
@@ -38,8 +39,11 @@ const nonEu = {
   healthCoverage: "Private international insurance",
 };
 
-// A student should never wait longer than this for a complete plan.
-const TARGET_SECONDS = 60;
+// A student should never wait longer than this for a complete plan. With the
+// BFH section a plan has up to ~20 steps, so a plan written from nothing takes
+// longer than the old 60 s; the skeleton still appears at once, and pre-writing
+// (prewarmPlans) means most students never wait for the model at all.
+const TARGET_SECONDS = Number(process.env.BENCH_TARGET_SECONDS ?? 120);
 
 type Topic =
   | "housing"
@@ -52,13 +56,20 @@ type Topic =
   | "payroll"
   | "household-fee"
   | "permit-renewal"
-  | "departure";
+  | "departure"
+  | "budget"
+  | "transport"
+  | "tax-letter"
+  | "isa"
+  | "welcome-days"
+  | "modules"
+  | "exams";
 
 // How a step's title shows which topic it covers.
 const TOPIC_PATTERNS: Record<Topic, RegExp> = {
   housing: /accommodation|housing|room|flat|place to (live|stay)/i,
   permit: /visa/i,
-  registration: /^register/i,
+  registration: /^register with/i,
   insurance: /insurance|exempt/i,
   work: /\bwork|job|employ/i,
   bank: /bank/i,
@@ -67,6 +78,13 @@ const TOPIC_PATTERNS: Record<Topic, RegExp> = {
   "household-fee": /radio|serafe/i,
   "permit-renewal": /^renew/i,
   departure: /^deregister/i,
+  budget: /budget/i,
+  transport: /travelcard/i,
+  "tax-letter": /tax office/i,
+  isa: /IS-Academia/i,
+  "welcome-days": /welcome days/i,
+  modules: /modules/i,
+  exams: /exams/i,
 };
 
 type Scenario = {
@@ -89,28 +107,29 @@ const SCENARIOS: Scenario[] = [
   {
     name: "exchange-city-of-bern",
     profile: base,
-    forms: ["bern-exchange-registration", "asv-form-a", "bern-departure-abroad"],
+    forms: ["bern-exchange-registration", "asv-online-tool", "bern-departure-abroad", "bfh-isa-registration"],
     noForms: ["bern-eu-student-registration"],
-    topics: ["housing", "registration", "insurance", "household-fee", "departure"],
+    topics: ["housing", "budget", "registration", "insurance", "transport", "household-fee", "tax-letter", "departure", "isa", "welcome-days", "modules", "exams"],
     noTopics: ["bank", "payroll", "permit-renewal"],
   },
   {
     name: "degree-city-of-bern",
     profile: { ...base, degree: "Master’s degree", stayLength: "Longer than a year" },
     forms: ["bern-eu-student-registration"],
-    noForms: ["bern-exchange-registration", "bern-departure-abroad"],
+    noForms: ["bern-exchange-registration", "bern-departure-abroad", "bfh-isa-registration"],
     // Staying for years: the permit is renewed; leaving isn't planned yet.
+    // The handbook's journey is for exchange and double degree students only.
     topics: ["housing", "registration", "insurance", "permit-renewal"],
-    noTopics: ["departure"],
+    noTopics: ["departure", "isa", "welcome-days", "tax-letter"],
   },
   {
-    // A University of Bern student must not be sent to BFH's pages or housing office.
-    name: "exchange-university-of-bern",
-    profile: { ...base, university: "University of Bern" },
-    forms: ["bern-exchange-registration"],
-    noForms: ["bfh-housing"],
-    topics: ["housing", "registration", "insurance"],
-    noSources: /\bBFH\b/,
+    // Double degree students choose modules with regular BFH students; their
+    // Learning Agreement deadlines differ from exchange students'.
+    name: "double-degree-city-of-bern",
+    profile: { ...base, degree: "Double degree", stayLength: "Two semesters (about 10–12 months)" },
+    forms: ["bern-eu-student-registration", "bfh-isa-registration"],
+    noForms: ["bern-exchange-registration"],
+    topics: ["registration", "insurance", "isa", "welcome-days", "modules", "exams", "departure"],
   },
   {
     name: "exchange-other-municipality",
@@ -128,14 +147,13 @@ const SCENARIOS: Scenario[] = [
     name: "exchange-plans-to-work",
     profile: { ...base, plansToWork: "Yes" },
     forms: ["bern-exchange-registration", "bern-work-permits"],
-    noForms: ["asv-form-a"], // working generally rules out the exemption
     topics: ["registration", "insurance", "work", "bank", "payroll"],
     mentions: [/15 hours/i], // Bern's study-stay page: EU/EFTA students, during the semester
   },
   {
     name: "exchange-no-home-cover",
     profile: { ...base, healthCoverage: "None / not sure" },
-    noForms: ["asv-form-a"],
+    forms: ["asv-online-tool"],
     topics: ["insurance"],
   },
   {
@@ -151,16 +169,15 @@ const SCENARIOS: Scenario[] = [
   {
     name: "non-eu-exchange-city-of-bern",
     profile: { ...nonEu },
-    forms: ["eda-representations", "bern-thirdcountry-registration", "asv-form-a"],
+    forms: ["eda-representations", "bern-thirdcountry-registration", "asv-online-tool"],
     noForms: ["bern-exchange-registration", "bern-eu-student-registration"],
-    topics: ["housing", "permit", "registration", "insurance"],
+    topics: ["housing", "budget", "permit", "registration", "insurance", "isa", "welcome-days"],
     noTopics: ["bank"],
   },
   {
     name: "non-eu-plans-to-work",
     profile: { ...nonEu, plansToWork: "Yes" },
     forms: ["bern-thirdcountry-registration", "awi-job-start"],
-    noForms: ["asv-form-a"], // working rules out the exemption
     topics: ["permit", "registration", "insurance", "work", "bank", "payroll", "departure"],
     // SEM work FAQ / BFH: not before six months after the course starts, 15 hours a week.
     mentions: [/(six|6) months/i, /15 hours/i],
@@ -169,7 +186,6 @@ const SCENARIOS: Scenario[] = [
     // The EHIC is only for EU/EFTA citizens, so it can't support an exemption.
     name: "non-eu-chose-ehic",
     profile: { ...nonEu, healthCoverage: "European Health Insurance Card (EHIC)" },
-    noForms: ["asv-form-a"],
     topics: ["insurance"],
   },
   {

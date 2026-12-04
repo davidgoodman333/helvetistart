@@ -123,8 +123,11 @@ export type IngestResult = {
   changed: { id: string; title: string; url: string; topic: string }[];
 };
 
-/** (Re)build the whole knowledge base from the curated sources. */
-export async function ingestAll(): Promise<IngestResult> {
+/**
+ * (Re)build the knowledge base from the curated sources: all of them, or only
+ * the ones named in `onlyIds` (to add a new source without re-reading the rest).
+ */
+export async function ingestAll(onlyIds?: string[]): Promise<IngestResult> {
   const perSource: IngestResult["perSource"] = [];
 
   const insert = db.prepare(`
@@ -151,6 +154,7 @@ export async function ingestAll(): Promise<IngestResult> {
   for (const { source_id } of stored) if (!known.has(source_id)) clearSource.run(source_id);
 
   for (const src of SOURCES) {
+    if (onlyIds && !onlyIds.includes(src.id)) continue;
     try {
       const text = await loadSourceText(src);
       if (text.length < 200) {
@@ -256,16 +260,22 @@ export type RetrievedChunk = {
   score: number;
   /** Set when the passage is from one university's own pages. */
   institution?: string | null;
+  /** A local document's public page (sources.ts `link`), for showing and citing. */
+  link?: string;
 };
 
-/** The host university a profile names, when HelvetiStart has that university's own pages. */
-export function institutionFor(university?: unknown): Institution | null {
-  if (university === "Bern University of Applied Sciences") return "bfh";
-  if (university === "University of Bern") return "unibe";
-  return null; // another institution -> no filter
+/** The page a student can open for a passage: its own web URL, or a local note's public link. */
+export function publicUrl(c: { url: string; link?: string }): string {
+  if (c.url.startsWith("https://")) return c.url;
+  return c.link?.startsWith("https://") ? c.link : "";
 }
 
+export { institutionFor } from "./sources.js";
+
+const sourceLinks = new Map(SOURCES.filter((src) => src.link).map((src) => [src.id, src.link!]));
+
 type ChunkRow = {
+  source_id: string;
   title: string;
   url: string;
   topic: string;
@@ -353,7 +363,7 @@ function loadChunks(
   if (!chunkCache) {
     const rows = db
       .prepare(
-        `SELECT title, url, topic, applies_to, authority, institution, text, embedding
+        `SELECT source_id, title, url, topic, applies_to, authority, institution, text, embedding
            FROM kb_chunks WHERE embed_model = ? ORDER BY source_id, chunk_index`,
       )
       .all(EMBED_MODEL) as ChunkRow[];
@@ -413,6 +423,7 @@ const toRetrieved = (c: LoadedChunk, score: number): RetrievedChunk => ({
   authority: c.authority,
   score,
   institution: c.institution,
+  link: sourceLinks.get(c.source_id),
 });
 
 /**
@@ -520,8 +531,30 @@ export function kbStatus() {
       n: number;
     }
   ).n;
-  const { lastChecked } = db
-    .prepare("SELECT MAX(checked_at) AS lastChecked FROM kb_sources")
-    .get() as { lastChecked: string | null };
-  return { chunks, sources, ready: chunks > 0, embedModel: EMBED_MODEL, stale, lastChecked };
+  // The last full refresh; before the first one, the newest source check.
+  const lastFullRefresh = (
+    db.prepare("SELECT value FROM kb_meta WHERE key = 'last_full_refresh'").get() as
+      | { value: string }
+      | undefined
+  )?.value ?? null;
+  const lastChecked =
+    lastFullRefresh ??
+    (db.prepare("SELECT MAX(checked_at) AS t FROM kb_sources").get() as { t: string | null }).t;
+  return {
+    chunks,
+    sources,
+    ready: chunks > 0,
+    embedModel: EMBED_MODEL,
+    stale,
+    lastChecked,
+    lastFullRefresh,
+  };
+}
+
+/** Record that every source has just been re-read (called after a full ingest). */
+export function markFullRefresh() {
+  db.prepare(
+    `INSERT INTO kb_meta (key, value) VALUES ('last_full_refresh', datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run();
 }

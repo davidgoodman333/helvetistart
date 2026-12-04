@@ -26,10 +26,29 @@ export type Topic =
   // Radio/TV household fee, leaving Switzerland: one plan step each.
   | "household-fee"
   | "departure"
+  // BFH Business School's own procedures: IS-Academia, modules, Learning
+  // Agreement, exams (academic) and the BFH account, card, library (campus).
+  | "academic"
+  | "campus"
   | "general";
 
-/** A host university whose own pages only apply to its own students. */
-export type Institution = "bfh" | "unibe";
+/**
+ * A host university whose own pages only apply to its own students.
+ * HelvetiStart serves BFH Business School students only (the University of
+ * Bern's pages were removed after the coordinator interview, Dec 2026); the
+ * filter stays so another university can be added later.
+ */
+export type Institution = "bfh";
+
+/** The host university a profile names, when HelvetiStart has that university's own pages. */
+export function institutionFor(university?: unknown): Institution | null {
+  // "Bern University of Applied Sciences" is how profiles saved before the
+  // app became BFH Business School-only name it.
+  if (university === "BFH Business School" || university === "Bern University of Applied Sciences") {
+    return "bfh";
+  }
+  return null; // another institution -> no filter
+}
 
 export type Source = {
   id: string;
@@ -38,6 +57,12 @@ export type Source = {
   url: string;
   /** Path relative to /server/knowledge for local documents. */
   localPath?: string;
+  /**
+   * For a local document: the public page a student can open to confirm it
+   * (e.g. BFH's own page on the subject). Shown and cited instead of the
+   * `local:` id. Web sources don't need it: their url is the page.
+   */
+  link?: string;
   topic: Topic;
   appliesTo: Audience;
   lang: "en" | "de" | "fr" | "it";
@@ -47,8 +72,7 @@ export type Source = {
   maxChunks?: number;
   /**
    * Set on a university's own pages: they are only searched for that
-   * university's students (a University of Bern student is never sent to BFH's
-   * housing office). Students at another institution see every source.
+   * university's students. Students at another institution see every source.
    */
   institution?: Institution;
 };
@@ -373,6 +397,161 @@ export const SOURCES: Source[] = [
     authority: "official",
     institution: "bfh",
   },
+  {
+    // BFH Business School's international page: incoming exchange and double
+    // degree students, deadlines, required documents and the current module lists.
+    id: "bfh-business-international",
+    title: "BFH Business School — international: incoming exchange and double degree students",
+    url: "https://www.bfh.ch/business/en/about-department-business/international/",
+    topic: "academic",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+
+  // --- BFH Business School International Office material (local) ---------------
+  // Written from the documents the International Office gives incoming students
+  // (Dec 2026): the Incoming Exchange Student Journey handbook, the Residence
+  // Permit and Health Insurance information sheets, the Mobility Factsheet
+  // 2026/27, the autumn 2026 Welcome Days presentations and follow-up, the IT
+  // "Get started" sheet, the ISBS – General Information Moodle page and the
+  // annotated tax-office letter. Several are only on Moodle or sent by e-mail,
+  // so they are kept here as text; `link` is the public BFH page a student can
+  // open to confirm. Update them when the office updates its material (they
+  // review it at the start of every semester), then re-ingest these ids.
+  {
+    id: "bfh-journey",
+    title: "BFH Business School — incoming student journey before your stay: IS-Academia registration, name card, SEMP grant, module selection and Learning Agreement, BFH account, Welcome Days",
+    url: "local:bfh-journey",
+    localPath: "bfh/journey.md",
+    link: "https://www.bfh.ch/business/en/about-department-business/international/#incoming-exchange",
+    topic: "academic",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-studies",
+    title: "BFH Business School — during your stay: semester dates 2026/27, Welcome Days programme, IS-Academia and Moodle, Learning Agreement changes, attendance, exams, grades, end of stay",
+    url: "local:bfh-studies",
+    localPath: "bfh/studies.md",
+    link: "https://www.bfh.ch/business/en/about-department-business/international/#incoming-exchange",
+    topic: "academic",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-campus",
+    title: "BFH Business School — campus services: contacts and Access Point, BFH account and e-mail, Campus App, Wi-Fi, BFH card, library, lockers, Unisport, counselling, ESN Bern",
+    url: "local:bfh-campus",
+    localPath: "bfh/campus.md",
+    link: "https://www.bfh.ch/en/about-bfh/services-counselling/it-support-services/",
+    topic: "campus",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-residence-permit",
+    title: "BFH Business School — residence permit information sheet: registering in the City of Bern or another municipality, fees, AHV number, deregistering",
+    url: "local:bfh-residence-permit",
+    localPath: "bfh/residence-permit.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "registration",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-health-insurance",
+    title: "BFH Business School — health insurance information sheet: the canton of Bern's mandatory online tool, exemption, international student insurance, liability insurance",
+    url: "local:bfh-health-insurance",
+    localPath: "bfh/health-insurance.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "insurance",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-visa",
+    title: "BFH Business School — visa requirements and proof of financial means for non-EU/EFTA students",
+    url: "local:bfh-visa",
+    localPath: "bfh/visa.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "visa",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-housing-guide",
+    title: "BFH Business School — finding accommodation in Bern: student lodges (VBSL), HousingAnywhere, shared flats",
+    url: "local:bfh-housing-guide",
+    localPath: "bfh/housing.md",
+    link: "https://www.bfh.ch/en/studies/studies-life/wohnen/",
+    topic: "housing",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-money",
+    title: "BFH Business School — living costs and budget in Bern, personal liability insurance, banks for students",
+    url: "local:bfh-money",
+    localPath: "bfh/money.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "bank",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-transport",
+    title: "BFH Business School — public transport in Bern and Switzerland: travelcards (Half Fare, Libero, GA Night), SwissPass, airports, SBB app",
+    url: "local:bfh-transport",
+    localPath: "bfh/transport.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "transport",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-living",
+    title: "BFH Business School — everyday life in Bern: emergency numbers, doctors and urgent care, shops and opening hours, recycling, public holidays",
+    url: "local:bfh-living",
+    localPath: "bfh/living.md",
+    link: "https://www.bfh.ch/en/studies/international-study/foreign-students/#Living-in-Switzerland",
+    topic: "general",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
+  {
+    id: "bfh-tax-letter",
+    title: "BFH Business School — the letter from the tax office (tax at source questionnaire) and how exchange students answer it",
+    url: "local:bfh-tax-letter",
+    localPath: "bfh/tax-letter.md",
+    link: "https://www.bfh.ch/business/en/about-department-business/international/#incoming-exchange",
+    topic: "tax",
+    appliesTo: "all",
+    lang: "en",
+    authority: "official",
+    institution: "bfh",
+  },
 
   // --- Social insurance: what is deducted from a salary ----------------------
   {
@@ -493,6 +672,18 @@ export const SOURCES: Source[] = [
     id: "asv-premium-reduction-faq",
     title: "FAQ: premium reduction (Prämienverbilligung) — Canton of Bern social insurance office",
     url: "https://www.asv.dij.be.ch/de/start/themen/faq/faq_pv.html",
+    topic: "insurance",
+    appliesTo: "all",
+    lang: "de",
+    authority: "official",
+  },
+  // How the online application is handed in: the release receipt
+  // (Freigabequittung) and any documents not uploaded go by post.
+  {
+    id: "asv-premium-reduction-apply",
+    title:
+      "Applying for premium reduction (Prämienverbilligung beantragen): online application, release receipt (Freigabequittung) by post — Canton of Bern social insurance office",
+    url: "https://www.asv.dij.be.ch/de/start/themen/pv/pv_anrecht-auf-pv-beantragen.html",
     topic: "insurance",
     appliesTo: "all",
     lang: "de",
@@ -620,47 +811,5 @@ export const SOURCES: Source[] = [
     appliesTo: "all",
     lang: "en",
     authority: "official",
-  },
-
-  // --- University of Bern (host university) -----------------------------------
-  {
-    id: "unibe-entry-residence",
-    title: "University of Bern — entry and residence regulations for incoming students",
-    url: "https://www.unibe.ch/studies/mobility/incoming/general_information/einreise_und_aufenthaltsbestimmungen/index_eng.html",
-    topic: "registration",
-    appliesTo: "all",
-    lang: "en",
-    authority: "official",
-    institution: "unibe",
-  },
-  {
-    id: "unibe-health-insurance",
-    title: "University of Bern — health insurance for incoming students",
-    url: "https://www.unibe.ch/studies/mobility/incoming/general_information/health_insurance/index_eng.html",
-    topic: "insurance",
-    appliesTo: "all",
-    lang: "en",
-    authority: "official",
-    institution: "unibe",
-  },
-  {
-    id: "unibe-accommodation",
-    title: "University of Bern — accommodation and living for incoming students",
-    url: "https://www.unibe.ch/studies/mobility/incoming/general_information/accommodation___living/index_eng.html",
-    topic: "housing",
-    appliesTo: "all",
-    lang: "en",
-    authority: "official",
-    institution: "unibe",
-  },
-  {
-    id: "unibe-financial-matters",
-    title: "University of Bern — financial matters for incoming students",
-    url: "https://www.unibe.ch/studies/mobility/incoming/general_information/financial_matters/index_eng.html",
-    topic: "general",
-    appliesTo: "all",
-    lang: "en",
-    authority: "official",
-    institution: "unibe",
   },
 ];

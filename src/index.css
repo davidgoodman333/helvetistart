@@ -2414,3 +2414,122 @@ input[type="file"][hidden] {
   animation: none;
   color: var(--red-dark);
 }
+
+/* --- Interview follow-up (Dec 2026): BFH section, late-step warnings ------- */
+
+/* A fixed answer shown like a form field (the app is BFH Business School-only). */
+.fixed-field {
+  display: block;
+}
+
+.fixed-field span {
+  color: #55544f;
+  display: block;
+  font: 700 12px "Space Mono", monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fixed-field strong {
+  align-items: center;
+  background: var(--warm);
+  border: 1px solid var(--line);
+  display: flex;
+  font-weight: 600;
+  height: 54px;
+  margin-top: 9px;
+  padding: 0 16px;
+}
+
+.fixed-field + label,
+label + .fixed-field {
+  margin-top: 20px;
+}
+
+.form-content > p.field-note,
+.field-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+
+/* "All steps / In Switzerland / At BFH" */
+.section-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0 0 72px;
+}
+
+.section-tab {
+  align-items: center;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: 700 11px "Space Mono", monospace;
+  gap: 8px;
+  letter-spacing: 0.06em;
+  padding: 8px 12px;
+  text-transform: uppercase;
+}
+
+.section-tab span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.section-tab:hover {
+  border-color: var(--ink);
+}
+
+.section-tab.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.section-tab.active span {
+  color: #c9c7c0;
+}
+
+/* Late for a stop: shown on the row itself, not only when it is opened. */
+.task-alert {
+  color: var(--red-dark);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 6px 0 0;
+  max-width: 560px;
+}
+
+.task-alert::before {
+  content: "⚠ ";
+}
+
+/* "Check before you act": visa, work and insurance rules depend on the person. */
+.task-expand-inner > p.task-caution {
+  background: #fbf3e2;
+  border-left: 2px solid #c98a0b;
+  color: var(--ink);
+  line-height: 1.5;
+  margin: -6px 0 20px;
+  padding: 10px 14px 11px;
+}
+
+.task-caution span {
+  color: #8a5d00;
+  display: block;
+  font: 700 10px "Space Mono", monospace;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+}
+
+@media (max-width: 520px) {
+  .section-tabs {
+    margin-left: 52px;
+  }
+}

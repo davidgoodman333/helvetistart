@@ -21,8 +21,6 @@ export const ALLOWED_HOSTS = [
   "bag.admin.ch",
   "priminfo.admin.ch",
   "bfh.ch",
-  // University of Bern: the other host university students can choose.
-  "unibe.ch",
   "sbb.ch",
   // Information centre of the federal old-age and disability insurance
   // (AHV/IV), run by the compensation offices and the Federal Social Insurance Office.

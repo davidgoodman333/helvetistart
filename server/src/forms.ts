@@ -78,6 +78,21 @@ export const FORMS: FormLink[] = [
 
   // --- Health insurance -------------------------------------------------------
   {
+    // BFH's health insurance sheet: every student living in the canton of Bern
+    // must use this tool within three months of entering Switzerland, to report
+    // their insurance status and to apply for an exemption. It needs the AHV number.
+    id: "asv-online-tool",
+    label: "Health insurance online tool (Canton of Bern)",
+    url: "https://www.asv.dij.be.ch/de/start/themen/obli/obli_health-insurance/onlinetool.html",
+    topic: "insurance",
+    appliesTo: "all",
+    scope: "Everyone who moves to the CANTON OF BERN, including exchange students, within three months of arrival",
+    description:
+      "Canton of Bern Social Insurance Office online tool: checks whether you must take out Swiss health insurance, records your insurance status and is where students apply for an exemption. Needs the AHV number from registration.",
+    lang: "en",
+    kind: "web-form",
+  },
+  {
     id: "asv-form-a",
     label: "Health insurance exemption — Form A",
     url: "https://www.asv.dij.be.ch/content/dam/asv_dij/dokumente/de/kvg-obligatorium/Formular%20A-Aus-+Weiterbildung_de.pdf",
@@ -115,6 +130,56 @@ export const FORMS: FormLink[] = [
     description:
       "Online form of the City of Bern for deregistering when leaving Switzerland; the residence permit card is returned with it.",
     lang: "de",
+    kind: "web-form",
+  },
+
+  // --- BFH Business School ---------------------------------------------------------
+  {
+    // The link in BFH's Incoming Exchange Student Journey handbook (page 8).
+    id: "bfh-isa-registration",
+    label: "Register on IS-Academia",
+    url: "https://is-a.bfh.ch/imoniteur_OPROAD/!formInscrs.connection?ww_i_formInscr=2357538652&ww_c_langue=en&ww_x_infos=",
+    topic: "academic",
+    appliesTo: "all",
+    scope: "Incoming exchange and double degree students at BFH Business School, before their stay",
+    description:
+      "BFH's IS-Academia registration form for incoming students: account set-up for first-time users, then the application with photo and passport.",
+    lang: "en",
+    kind: "web-form",
+  },
+  {
+    id: "bfh-exchange-info",
+    label: "BFH Business School: incoming exchange",
+    url: "https://www.bfh.ch/business/en/about-department-business/international/#incoming-exchange",
+    topic: "academic",
+    appliesTo: "all",
+    scope: "Incoming exchange and double degree students at BFH Business School",
+    description:
+      "BFH Business School's page for incoming students: deadlines, Learning Agreement, module lists and descriptions, Mobility Factsheet and academic calendar.",
+    lang: "en",
+    kind: "info-page",
+  },
+  {
+    id: "bfh-it-first-steps",
+    label: "Set up your BFH account",
+    url: "https://www.bfh.ch/en/about-bfh/services-counselling/it-support-services/",
+    topic: "campus",
+    appliesTo: "all",
+    scope: "New BFH students",
+    description:
+      "BFH IT Support + Services: first steps (activate the account, multi-factor authentication, SWITCH edu-ID), e-mail, VPN and help.",
+    lang: "en",
+    kind: "info-page",
+  },
+  {
+    id: "bfh-moodle",
+    label: "Open Moodle",
+    url: "https://moodle.bfh.ch",
+    topic: "academic",
+    appliesTo: "all",
+    scope: "BFH students (log in with SWITCH edu-ID)",
+    description: "BFH's learning platform, where students enrol in their module courses and the ISBS – General Information course.",
+    lang: "en",
     kind: "web-form",
   },
 

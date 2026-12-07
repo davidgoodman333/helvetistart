@@ -25,3 +25,9 @@ interview-request-email.txt
 
 # The example env file documents the settings and holds no secrets
 !.env.example
+
+# macOS folder settings
+.DS_Store
+
+# Screenshots saved in the project root while testing
+/*.png

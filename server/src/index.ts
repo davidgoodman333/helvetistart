@@ -1,7 +1,18 @@
 import express from "express";
 import cors from "cors";
 import { db } from "./db.js";
-import { chat, ChatMessage, chatTurn, llmAvailable, LLM_MODEL, stripThinking, warmUp } from "./llm.js";
+import {
+  chat,
+  ChatMessage,
+  chatTurn,
+  forStudent,
+  idleFor,
+  llmAvailable,
+  LLM_MODEL,
+  noteStudentActivity,
+  stripThinking,
+  warmUp,
+} from "./llm.js";
 import {
   audienceFor,
   chunkKey,
@@ -15,16 +26,19 @@ import {
 } from "./knowledge.js";
 import { FORMS, verifyForms } from "./forms.js";
 import { classifyCitizenship, withServerStatus } from "./citizenship.js";
-import { planSteps, PlanStep, STEP_TOPICS } from "./plan-rules.js";
+import { formatDate, STEP_AFTER, STEP_MENTIONS, STEP_TOPICS } from "./plan-rules.js";
 import { numbersSupported } from "./grounding.js";
 import {
   buildContext,
   buildPlan,
   factChunk,
   PlanEvent,
+  planTimeline,
+  preparePlan,
   prewarmPlans,
   sourceList,
   summarizeProfile,
+  TimelineStop,
 } from "./plan.js";
 import { runTool, TOOL_SPECS } from "./tools.js";
 import { ensureFacts, extractFacts, Fact, loadFacts, relevantFacts, reviewFact } from "./facts.js";
@@ -37,6 +51,7 @@ import {
   listDocuments,
   MAX_UPLOAD_BYTES,
   retrieveDocumentChunks,
+  saveDocument,
 } from "./documents.js";
 
 const app = express();
@@ -114,14 +129,17 @@ const documentChunk = (d: DocumentChunk): RetrievedChunk => ({
 });
 
 // --- Health check -----------------------------------------------------------
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString() });
+// `ai`: whether the local model answers, so the app can tell the student
+// whether the server or the AI is the problem.
+app.get("/api/health", async (_req, res) => {
+  res.json({ ok: true, ai: await llmAvailable(), time: new Date().toISOString() });
 });
 
 // --- Warm-up: load the models while the student fills in onboarding ---------
 // Answers right away; the loading happens in the background.
 app.post("/api/warmup", async (_req, res) => {
   res.status(202).json({ ok: true });
+  noteStudentActivity(); // the app was just opened
   if (await llmAvailable()) {
     warmUp()
       // While the student fills in onboarding, write any plan step that isn't stored yet.
@@ -259,6 +277,44 @@ app.put("/api/progress/:userId", (req, res) => {
   res.json({ ok: true, completed });
 });
 
+// --- Steps the student marked complete --------------------------------------
+// By the plan step's id (e.g. "isa"), not its position: a step stays done when
+// the plan is rebuilt after a profile change and steps move around.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS step_progress (
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    step_id      TEXT NOT NULL,
+    completed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, step_id)
+  );
+`);
+
+app.get("/api/steps-done/:userId", (req, res) => {
+  const rows = db
+    .prepare("SELECT step_id FROM step_progress WHERE user_id = ? ORDER BY completed_at")
+    .all(Number(req.params.userId)) as { step_id: string }[];
+  res.json({ done: rows.map((r) => r.step_id) });
+});
+
+// Replaces the whole set (the app sends every step that is done).
+app.put("/api/steps-done/:userId", (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!userExists(userId)) return res.status(404).json({ error: "User not found." });
+  const done: string[] = Array.isArray(req.body?.done)
+    ? [...new Set<string>(req.body.done.map((s: unknown) => String(s).slice(0, 200)))].slice(0, 100)
+    : [];
+  db.transaction(() => {
+    // Keep the first completion time of steps that stay done.
+    const keep = db.prepare("SELECT step_id FROM step_progress WHERE user_id = ?").all(userId) as { step_id: string }[];
+    for (const { step_id } of keep) {
+      if (!done.includes(step_id)) db.prepare("DELETE FROM step_progress WHERE user_id = ? AND step_id = ?").run(userId, step_id);
+    }
+    const insert = db.prepare("INSERT OR IGNORE INTO step_progress (user_id, step_id) VALUES (?, ?)");
+    for (const id of done) insert.run(userId, id);
+  })();
+  res.json({ ok: true, done });
+});
+
 // --- Knowledge base: build / status -----------------------------------------
 // Which plan steps draw evidence from a source. Coordinator notes feed them all.
 function stepsUsing(src: { id: string; topic: string }): string[] {
@@ -325,13 +381,20 @@ app.post("/api/ingest", async (req, res) => {
 
 // --- Scheduled refresh --------------------------------------------------------
 // The sources are re-read once they are older than SOURCE_REFRESH_HOURS
-// (default 24; 0 turns it off). The age is checked at start-up and every hour,
-// rather than on a fixed 24-hour timer, so a laptop that was asleep or a server
-// that was restarted still catches up. Skipped while Ollama isn't running.
+// (default 24; 0 turns it off). The age is checked every 15 minutes, rather
+// than on a fixed 24-hour timer, so a laptop that was asleep or a server that
+// was restarted still catches up. Skipped while Ollama isn't running.
+//
+// A refresh keeps the local model busy for a long time (re-reading every key
+// fact, then re-writing the plan steps whose sources changed), which makes a
+// laptop slow. So it only starts once nobody has used the app for a while,
+// never right at start-up, when someone is about to use it.
 const REFRESH_HOURS = Number(process.env.SOURCE_REFRESH_HOURS ?? 24);
+const REFRESH_WHEN_IDLE_MS = 10 * 60 * 1000;
 
 async function refreshIfStale() {
   if (!(REFRESH_HOURS > 0) || refreshing) return;
+  if (idleFor() < REFRESH_WHEN_IDLE_MS) return; // someone is using the app: try again later
   const { lastFullRefresh } = kbStatus();
   // SQLite's datetime('now') is UTC without a zone marker.
   const ageHours = lastFullRefresh
@@ -460,6 +523,158 @@ function asksForInternals(question: string): boolean {
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ");
 
 /** Why an answer hands out the prompt's material instead of answering from it, or null if it doesn't. */
+/**
+ * The plan steps a question is about: the ones it names (STEP_MENTIONS). If it
+ * names none, the steps whose topic the best-matching official passages share.
+ */
+function stepsAbout(text: string, timeline: TimelineStop[], chunks: RetrievedChunk[]): Set<string> {
+  const named = timeline.filter((step) => STEP_MENTIONS[step.stepId]?.test(text)).map((step) => step.stepId);
+  if (named.length) return new Set(named);
+  const topics = new Set(
+    chunks.filter((c) => c.authority === "official").slice(0, 2).map((c) => c.topic),
+  );
+  return new Set(
+    timeline
+      .filter((step) => (STEP_TOPICS[step.stepId] ?? []).some((t) => topics.has(t)))
+      .slice(0, 3)
+      .map((step) => step.stepId),
+  );
+}
+
+const MONTH_NUMBERS: Record<string, number> = {
+  jan: 1, januar: 1, january: 1, feb: 2, februar: 2, february: 2, mar: 3, march: 3, märz: 3, apr: 4, april: 4,
+  may: 5, mai: 5, jun: 6, june: 6, juni: 6, jul: 7, july: 7, juli: 7, aug: 8, august: 8, sep: 9, sept: 9,
+  september: 9, oct: 10, okt: 10, october: 10, oktober: 10, nov: 11, november: 11, dec: 12, dez: 12,
+  december: 12, dezember: 12,
+};
+
+/** The dates a text names, as comparable tokens: "m12", "2026", "15 m11". */
+function dateTokens(text: string): string[] {
+  const tokens: string[] = [];
+  const lower = text.toLowerCase();
+  for (const m of lower.matchAll(/\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b/g)) {
+    tokens.push(`${Number(m[1])} m${Number(m[2])}`, `m${Number(m[2])}`, String(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])));
+  }
+  for (const m of lower.matchAll(/\b(?:(\d{1,2})\.?\s+)?([a-zä]{3,9})\b/g)) {
+    const month = MONTH_NUMBERS[m[2]];
+    if (!month || (m[2] === "may" && !m[1] && !/\bmay\s+\d/.test(lower.slice(m.index ?? 0)))) continue;
+    tokens.push(`m${month}`);
+    if (m[1]) tokens.push(`${Number(m[1])} m${month}`);
+  }
+  for (const m of lower.matchAll(/\b(20\d\d)\b/g)) tokens.push(m[1]);
+  return tokens;
+}
+
+/**
+ * Deadlines in a chat answer are the plan's, never the model's:
+ * 1. a sentence that gives a plan step a date the plan doesn't give it is
+ *    dropped (the model took a date from another step or semester);
+ * 2. from the plan, word for word, the answer then gets:
+ *    - every step it mentions that the student is late for (the warning);
+ *    - for the steps the question is about, any late step they need first
+ *      (choosing modules when the IS-Academia registration is overdue), and
+ *      their own deadline if the answer didn't already give it;
+ *    - the right deadline wherever a sentence with a wrong one was dropped.
+ *    Nothing else, so an answer about working doesn't list half the plan.
+ */
+function enforcePlanDeadlines(
+  answer: string,
+  timeline: TimelineStop[],
+  done: Set<string>,
+  question = "",
+): string {
+  if (timeline.length === 0) return answer;
+  const mentioned = (text: string) => timeline.filter((step) => STEP_MENTIONS[step.stepId]?.test(text));
+  const corrected = new Set<TimelineStop>();
+  const lines = answer.split("\n").flatMap((line) => {
+    const [, marker = "", body = line] = line.match(/^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/) ?? [];
+    // "This is due by ..." refers to the step named earlier in the same bullet.
+    const lineSteps = mentioned(body);
+    const kept = body.split(/(?<=[.!?])\s+/).filter((sentence) => {
+      const dates = dateTokens(sentence);
+      if (dates.length === 0) return true;
+      const steps = mentioned(sentence).length ? mentioned(sentence) : lineSteps;
+      if (steps.length === 0) return true;
+      const allowed = new Set(steps.flatMap((step) => dateTokens(`${step.deadline} ${step.alert ?? ""}`)));
+      if (dates.every((token) => allowed.has(token))) return true;
+      steps.forEach((step) => corrected.add(step));
+      return false;
+    });
+    if (kept.length === 0) return body.trim() ? [] : [line];
+    return [marker + kept.join(" ")];
+  });
+  const body = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+  const byId = new Map(timeline.map((step) => [step.stepId, step]));
+  const isDone = (step: TimelineStop) => done.has(step.title);
+  const late = (step: TimelineStop | undefined): step is TimelineStop => !!step?.alert && !isDone(step);
+  // A deadline worth stating: a date or a period ("within 14 days"), not "before you start work".
+  const concrete = (step: TimelineStop) => dateTokens(step.deadline).length > 0 || /\d/.test(step.deadline);
+  const stated = (step: TimelineStop) => {
+    const tokens = dateTokens(step.deadline);
+    const said = new Set(dateTokens(body));
+    return tokens.length > 0 && tokens.every((t) => said.has(t));
+  };
+  const shown: TimelineStop[] = [];
+  const add = (step: TimelineStop) => {
+    if (!shown.includes(step) && !isDone(step)) shown.push(step);
+  };
+  for (const step of mentioned(question)) {
+    for (const id of STEP_AFTER[step.stepId] ?? []) {
+      const before = byId.get(id);
+      if (late(before)) add(before);
+    }
+    if (late(step) || (concrete(step) && !stated(step))) add(step);
+  }
+  for (const step of mentioned(body)) if (late(step)) add(step);
+  for (const step of corrected) if (concrete(step) || late(step)) add(step);
+
+  if (shown.length === 0) return body;
+  const fromPlan = `From your plan:\n${shown
+    .slice(0, 3)
+    .map((step) => `- **${step.title}**: ${concrete(step) ? step.deadline : ""}${step.alert ? `${concrete(step) ? ". " : ""}${step.alert}` : ""}`)
+    .join("\n")}`;
+  // Before the closing "Confirm the details..." line, if there is one.
+  const closing = body.match(/(?:^|\n+)(Confirm[^\n]*)$/);
+  if (!closing) return `${body}\n\n${fromPlan}`;
+  const before = body.slice(0, closing.index).trim();
+  return `${before ? `${before}\n\n` : ""}${fromPlan}\n\n${closing[1]}`;
+}
+
+/** "Where can I check / read more about that?", "Which page is that from?", "Do you have a link?" */
+function asksWhereToCheck(question: string): boolean {
+  return (
+    /\bwhere\b.*\b(check|find|read|look|see|learn|get|confirm|verify|info|information|details|more)\b/i.test(question) ||
+    /\b(which|what)\s+(page|site|website|link|source|document)\b/i.test(question) ||
+    /\b(link|url|source|website)s?\b.*\?|\b(send|give|share)\s+me\s+(the\s+)?(link|source)/i.test(question)
+  );
+}
+
+/**
+ * The student never sees the prompt, so its words ("The CONTEXT does not
+ * provide...") mean nothing to them. The model is told not to use them; any
+ * that slip through are rewritten here.
+ */
+function hidePromptWords(answer: string): string {
+  const fixed = answer
+    // "the provided context" is the same thing in lower case.
+    .replace(/\b(?:[Tt]he\s+)(?:provided|given)\s+context\b/g, "the CONTEXT")
+    .replace(
+      /\b(?:[Tt]he\s+)?(?:CONTEXT|EVIDENCE)(?:\s+items?)?\s+(?:does\s+not|doesn't|do\s+not|don't)\s+/g,
+      "the official sources don't ",
+    )
+    .replace(/\b(?:in|from)\s+the\s+(?:CONTEXT|EVIDENCE)(?:\s+items?)?\b/g, "in the official sources")
+    .replace(/\b(?:[Tt]he\s+)?(?:CONTEXT|EVIDENCE)(?:\s+items?)?\b/g, "the official sources")
+    .replace(/\b(?:VERIFIED RULES|KEY FACTS)\b/g, "the official rules")
+    // A tool call written out as text: "[calculate_deadline(2027-02-01, 14, day)]".
+    .replace(/\s*\[?\b(?:calculate_deadline|search_sources|get_plan_steps|get_key_facts|find_form)\([^)\]]*\)\]?/g, "");
+  // A sentence or bullet that now starts with "the official..." gets its capital back.
+  return fixed.replace(
+    /(^\s*(?:[-*•]\s+)?|[.!?]\s+|\n\s*(?:[-*•]\s+)?)the official/g,
+    (_m, before) => `${before}The official`,
+  );
+}
+
 function leaksInternals(answer: string, chunks: RetrievedChunk[], system: string): string | null {
   // The labels only the prompt uses.
   if (
@@ -561,12 +776,21 @@ app.post(
     filename = filename.split(/[\\/]/).pop()!.slice(0, 200) || "document";
     const mime = String(req.get("Content-Type") ?? "application/octet-stream").split(";")[0].trim();
     try {
-      res.status(202).json({ document: addDocument(userId, { filename, mime, bytes }) });
+      // "X-Save: 0": shared in the chat, not (yet) kept in the Documents section.
+      const saved = req.get("X-Save") !== "0";
+      res.status(202).json({ document: addDocument(userId, { filename, mime, bytes }, saved) });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
   },
 );
+
+// The student chose to keep a document shared in the chat in Documents.
+app.post("/api/documents/:userId/:docId/save", (req, res) => {
+  const doc = saveDocument(Number(req.params.userId), Number(req.params.docId));
+  if (!doc) return res.status(404).json({ error: "Document not found." });
+  res.json({ document: doc });
+});
 
 app.delete("/api/documents/:userId/:docId", (req, res) => {
   if (!deleteDocument(Number(req.params.userId), Number(req.params.docId))) {
@@ -576,7 +800,8 @@ app.delete("/api/documents/:userId/:docId", (req, res) => {
 });
 
 // --- AI assistant (chat): grounded in official sources only ------------------
-app.post("/api/assistant", async (req, res) => {
+// A student is waiting for the answer: background model calls pause meanwhile.
+app.post("/api/assistant", (req, res) => forStudent(async () => {
   // The citizenship group is always recomputed here, never trusted from the browser.
   const profile = withServerStatus(req.body?.profile ?? {});
   const question = String(req.body?.question ?? "").trim();
@@ -617,7 +842,8 @@ app.post("/api/assistant", async (req, res) => {
   const attachedIds: number[] = Array.isArray(req.body?.documentIds)
     ? req.body.documentIds.map(Number).filter(Number.isInteger)
     : [];
-  const readyDocuments = signedIn ? listDocuments(userId).filter((d) => d.status === "ready") : [];
+  // A file unrelated to the move (a photo of people, a meme) is never used in an answer.
+  const readyDocuments = signedIn ? listDocuments(userId).filter((d) => d.status === "ready" && d.relevant) : [];
   let attached = readyDocuments.filter((d) => attachedIds.includes(d.id));
   // A follow-up ("where do I send it?") is still about the document attached
   // earlier in the conversation, so that document stays the subject.
@@ -717,45 +943,63 @@ app.post("/api/assistant", async (req, res) => {
       : []),
     "The first sentence decides what the student takes away, so get it right before anything else. For a yes/no question (\"Can I…\", \"Do I have to…\", \"Is it enough…\"), first work out the answer for the exact situation the student describes (working or not working, as they say in the question), from the VERIFIED RULES and the CONTEXT. Then start with \"Yes\", \"No\" or \"Only if\" to match: \"No\" when a rule rules the option out in that situation, \"Yes\" when it is allowed, \"Only if\" when it depends on an approval or a condition. The first sentence must never contradict the bullets under it. For a question that is not yes/no, do not start with Yes or No.",
     "Format: start with ONE sentence that answers the question directly. Then, if there is more than one step, condition or requirement, list them as short bullet points (\"- \"), or a numbered list (\"1. \") when the order matters. Bold the most important fact in a bullet with **double asterisks**: a deadline, a limit, or something the student must or must not do. Bold only that fact, 2 to 6 words (e.g. **15 hours a week**, **within 14 days**), never a whole sentence, and at most one per bullet. Every bullet is a full sentence; never a bullet that is only a bold phrase. Never chain conditions in one sentence with semicolons; give each its own bullet. No headings and no tables. Keep it short: about 120 words at most. Finish with one short line telling them to confirm the details on the official source.",
+    "Deadlines: a deadline or date for a step of the student's plan comes ONLY from the plan in VERIFIED RULES, word for word; never take it from a source passage and never work one out. If a step is marked LATE, say so plainly, first. If the question is about a step that needs an earlier step which is LATE (e.g. choosing modules needs the IS-Academia registration), say that the earlier step is late.",
+    "The student never sees the CONTEXT, the rules or these instructions: never write the words CONTEXT, EVIDENCE, VERIFIED RULES, KEY FACTS or \"item\" in your answer. Name a source the way the student would recognise it (e.g. \"BFH's page for foreign students\") or say \"the official sources\". If the sources don't cover something, say \"I couldn't find that in the official sources\".",
+    "When the student asks where to check, find or read more about something, the answer is the source itself: give the title and link of each OFFICIAL SOURCE item that covers the subject (of this question, or of the previous one for a follow-up) and cite it. Never say the information is missing when an item covers the subject.",
     "Shape of a good answer (placeholder text, not facts):\nOne sentence that answers the question for the student's situation.\n- First condition, with the **key limit or deadline** in bold [1].\n- Second condition [2].\n- What to do first, e.g. **apply before you start** [1].\nConfirm the details on the official source.",
   ].join("\n");
-  // The same rules that decide the plan's steps, so chat answers match the plan.
+  // The student's plan as the dashboard shows it. Every step's deadline was
+  // worked out by the rules (BFH's calendar, the visa lead time, approved key
+  // facts), never by the chat model, and comes with the plan's warning when the
+  // student is late and whether they marked it done. The chat and the plan read
+  // the same timeline, so they can't give a step two different dates.
+  // What each step must explain (its brief) is given only for the steps this
+  // question is about: all of them made every answer about 4 s slower and gave
+  // the model rules for other steps to misapply.
   // The rules differ for a student who works and one who doesn't, and showing
-  // the model both sets at once made it mix them up ("Yes, you can keep your
-  // private insurance while working"). So the server reads from the question
-  // which situation is meant and gives the rules for that one only. When the
-  // question doesn't say, the student's own answer decides, with the rules
-  // that would change if they worked listed after it.
+  // the model both at once made it mix them up, so the server reads from the
+  // question which situation is meant and gives the plan for that one only.
   let rules = "";
   let situationNote = "";
+  let timeline: TimelineStop[] = [];
+  const completedTitles = new Set<string>(
+    (Array.isArray(req.body?.completedSteps) ? req.body.completedSteps : []).map((t: unknown) => String(t)),
+  );
   if (audience && PLAN_AUDIENCES.has(audience)) {
-    const asRule = (step: PlanStep) =>
-      `- ${step.title}${step.fixedDeadline ? ` (due: ${step.fixedDeadline})` : ""}: ${step.brief}`;
-    // BFH Business School's own steps (IS-Academia, modules, exams) only when
-    // the search found BFH academic or campus material for this question: they
-    // would quadruple the rules for a question about, say, insurance, and a
-    // small model then reaches for rules that don't apply.
-    const aboutBfh = chunks.some((c) => c.topic === "academic" || c.topic === "campus");
-    const steps = (p: Record<string, unknown>) =>
-      planSteps(p, audience).filter((step) => aboutBfh || step.section !== "bfh");
     const asked = workSituation(question);
+    const forSituation = asked ? { ...profile, plansToWork: asked === "working" ? "Yes" : "No" } : profile;
+    try {
+      timeline = await planTimeline(forSituation, audience);
+    } catch {
+      // without the timeline the answer still comes from the sources
+    }
+    const about = stepsAbout(`${searchText} ${question}`, timeline, chunks);
+    const line = (step: TimelineStop) =>
+      `- ${step.title}: ${step.deadline || "no fixed date"}${
+        completedTitles.has(step.title) ? " (DONE: the student marked it complete)" : step.alert ? ` (LATE: ${step.alert})` : ""
+      }`;
+    rules = `Today is ${formatDate(new Date().toISOString().slice(0, 10))}.\nThe student's plan, in order, with each step's deadline exactly as their plan shows it:\n${timeline
+      .map(line)
+      .join("\n")}`;
+    const briefs = timeline.filter((step) => about.has(step.stepId));
+    if (briefs.length) {
+      rules += `\nWhat to explain for the steps this question is about:\n${briefs
+        .map((step) => `- ${step.title}: ${step.brief}`)
+        .join("\n")}`;
+    }
     if (asked) {
-      const working = asked === "working";
-      rules = steps({ ...profile, plansToWork: working ? "Yes" : "No" })
-        .map(asRule)
-        .join("\n");
-      situationNote = working
-        ? "THE QUESTION IS ABOUT THE STUDENT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they work."
-        : "THE QUESTION IS ABOUT THE STUDENT NOT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they don't work.";
-    } else {
-      const current = steps(profile);
-      rules = current.map(asRule).join("\n");
-      if (profile.plansToWork !== "Yes") {
-        const ifWorking = steps({ ...profile, plansToWork: "Yes" }).filter(
-          (w) => !current.some((c) => c.id === w.id && c.brief === w.brief),
-        );
-        rules += `\nIf the student works in Switzerland (these replace the rules above):\n${ifWorking
-          .map(asRule)
+      situationNote =
+        asked === "working"
+          ? "THE QUESTION IS ABOUT THE STUDENT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they work."
+          : "THE QUESTION IS ABOUT THE STUDENT NOT WORKING IN SWITZERLAND. Answer for that situation only. The rules below are the ones that apply when they don't work.";
+    } else if (profile.plansToWork !== "Yes" && briefs.length) {
+      // What would change for these steps if the student took a job.
+      const ifWorking = (await planTimeline({ ...profile, plansToWork: "Yes" }, audience).catch(() => [])).filter(
+        (w) => about.has(w.stepId) && !briefs.some((c) => c.stepId === w.stepId && c.brief === w.brief),
+      );
+      if (ifWorking.length) {
+        rules += `\nIf the student works in Switzerland (these replace the ones above):\n${ifWorking
+          .map((step) => `- ${step.title}: ${step.brief}`)
           .join("\n")}`;
       }
     }
@@ -787,6 +1031,10 @@ app.post("/api/assistant", async (req, res) => {
   }Student profile:\n${summarizeProfile(profile)}\n\n${
     attached.length
       ? `The student attached ${attached.map((d) => `"${d.filename}"`).join(" and ")} ${attachedNow ? "to this message" : "earlier in this conversation, and this is a follow-up question"}. The question is about ${attached.length > 1 ? "those documents" : "that document"} unless it clearly says otherwise: answer from ${attached.length > 1 ? "their" : "its"} STUDENT'S OWN DOCUMENT items first, then add what the official sources require. Answer THIS question; do not repeat an earlier answer. If the question is where or how to send or hand something in, give the way (by post, online or in person), the address and the deadline exactly as the CONTEXT states them.\n\n`
+      : ""
+  }${
+    asksWhereToCheck(question)
+      ? "The student asks where to check or read more: answer with the title and link of the official page(s) above that cover this subject, and cite them.\n\n"
       : ""
   }Question: ${question}${CHAT_TOOLS ? TOOL_HINTS : ""}`;
 
@@ -872,7 +1120,7 @@ app.post("/api/assistant", async (req, res) => {
       console.warn(`Chat answer withheld (${leak}). Question: ${question.slice(0, 120)}`);
       return res.json({ answer: PRIVATE_REPLY, sources, model: LLM_MODEL, tools: toolsUsed });
     }
-    const answer = checked;
+    const answer = hidePromptWords(enforcePlanDeadlines(checked, timeline, completedTitles, question));
     if (signedIn) {
       const save = db.prepare(
         "INSERT INTO chat_messages (user_id, role, text, sources, attachments) VALUES (?, ?, ?, ?, ?)",
@@ -893,7 +1141,7 @@ app.post("/api/assistant", async (req, res) => {
     if (stopped.signal.aborted) return; // nobody is waiting for a reply
     res.status(502).json({ error: (err as Error).message });
   }
-});
+}));
 
 // --- Personalised relocation plan ---------------------------------------------
 // Rules decide the steps, tools fetch their evidence, the model writes each
@@ -927,6 +1175,20 @@ app.post("/api/plan", async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: `Could not build the plan: ${(err as Error).message}` });
   }
+});
+
+// Called on each "Continue" in onboarding with the answers so far: the steps
+// this student will most likely need are written now, in the background, so
+// the plan is (mostly) ready when they finish. Answers at once.
+app.post("/api/plan/prepare", (req, res) => {
+  res.status(202).json({ ok: true });
+  const profile = withServerStatus(req.body?.profile ?? {});
+  const audience = audienceFor(String(profile.status ?? ""));
+  if (planRefusal(audience) || !audience) return;
+  const answered: string[] = Array.isArray(req.body?.answered) ? req.body.answered.map(String) : [];
+  preparePlan(profile, audience, answered).catch((err) =>
+    console.warn(`Preparing a plan failed: ${(err as Error).message}`),
+  );
 });
 
 // The same plan as a stream of JSON lines: first every step with the parts the
@@ -1023,8 +1285,7 @@ app.listen(PORT, () => {
   // Write the plan steps ahead of time (does nothing if Ollama isn't running
   // or the knowledge base is empty; PLAN_PREWARM=false turns it off).
   void prewarmPlans();
-  // Keep the sources current: refresh now if they are over a day old, then
-  // check again every hour.
-  void refreshIfStale();
-  setInterval(() => void refreshIfStale(), 60 * 60 * 1000).unref();
+  // Keep the sources current: once they are over a day old, refresh them the
+  // next time the app has been unused for 10 minutes (checked every 15).
+  setInterval(() => void refreshIfStale(), 15 * 60 * 1000).unref();
 });

@@ -14,6 +14,24 @@
   --red: #e4342d;
   --red-dark: #b71f1a;
   --green: #287a56;
+  --amber: #c98a0b;
+  --gold: #e9b949;
+  /* One horizontal gutter for the whole dashboard: the logo, the sidebar's
+     icons, the content and the header's buttons all line up on it. */
+  --gutter: 40px;
+  --header: 72px;
+}
+
+@media (max-width: 1050px) {
+  :root {
+    --gutter: 32px;
+  }
+}
+
+@media (max-width: 520px) {
+  :root {
+    --gutter: 20px;
+  }
 }
 
 * {
@@ -58,7 +76,8 @@ button {
 .app-header.compact {
   background: var(--paper);
   border-bottom-color: var(--line);
-  height: 72px;
+  height: var(--header);
+  padding: 0 var(--gutter);
   position: fixed;
 }
 
@@ -346,8 +365,13 @@ legend {
   text-transform: uppercase;
 }
 
+/* The same gap between every row of a form, one field or two side by side. */
 label + label,
 .two-columns + label,
+label + .two-columns,
+.two-columns + .two-columns,
+.fixed-field + .two-columns,
+.two-columns + .fixed-field,
 label + fieldset {
   margin-top: 20px;
 }
@@ -456,6 +480,11 @@ input::placeholder {
 
 .two-columns > label + label {
   margin-top: 0;
+}
+
+/* Two choices side by side: equal halves, so neither answer is cut off. */
+.two-columns.even {
+  grid-template-columns: 1fr 1fr;
 }
 
 fieldset {
@@ -729,43 +758,133 @@ fieldset {
 .header-actions {
   align-items: center;
   display: flex;
-  gap: 15px;
+  gap: 8px;
 }
 
-.avatar {
+/* "My profile", top right. */
+.profile-button {
+  align-items: center;
   background: transparent;
   border: 1px solid var(--line);
   cursor: pointer;
-  height: 36px;
-  position: relative;
-  width: 36px;
+  display: flex;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 10px;
+  height: 40px;
+  padding: 0 14px 0 6px;
 }
 
-.avatar {
+.profile-button:hover,
+.profile-button.active {
+  border-color: var(--ink);
+}
+
+.profile-initials {
+  align-items: center;
+  background: var(--ink);
+  color: white;
+  display: flex;
+  font: 11px "Space Mono", monospace;
+  height: 28px;
+  justify-content: center;
+  width: 28px;
+}
+
+/* The menu button replaces the sidebar on smaller screens. */
+.burger-button {
+  align-items: center;
   background: var(--ink);
   border: 0;
   color: white;
+  cursor: pointer;
+  display: none;
+  height: 40px;
+  justify-content: center;
+  width: 40px;
+}
+
+.burger-button svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: square;
+  stroke-width: 2;
+}
+
+.menu-backdrop {
+  background: rgba(21, 21, 21, 0.25);
+  inset: var(--header) 0 0;
+  position: fixed;
+}
+
+.app-menu {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: 0;
+  box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  position: fixed;
+  right: var(--gutter);
+  top: var(--header);
+  width: 300px;
+}
+
+.app-menu-footer {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding: 16px 12px 4px;
+}
+
+.app-menu-footer p,
+.sidebar-bottom p {
+  color: var(--muted);
   font: 11px "Space Mono", monospace;
+  letter-spacing: 0.08em;
+  margin: 0 0 7px;
+  text-transform: uppercase;
+}
+
+.app-menu-footer strong {
+  display: block;
+  font: 11px "Space Mono", monospace;
+  margin-bottom: 12px;
+}
+
+.app-menu-footer .verify-info p {
+  font-family: inherit;
+  font-size: 12px;
+  letter-spacing: normal;
+  line-height: 1.5;
+  margin: 8px 0 0;
+  text-transform: none;
 }
 
 .dashboard-shell {
   background: var(--warm);
   min-height: 100vh;
-  padding-top: 72px;
+  padding-top: var(--header);
 }
 
 .dashboard-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
-  min-height: calc(100vh - 72px);
+  grid-template-columns: 240px 1fr;
+  min-height: calc(100vh - var(--header));
 }
 
+/* Its icons sit on the gutter, under the logo (nav items have 12px padding). */
 .sidebar {
   background: var(--paper);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  padding: 32px 20px 24px;
+  padding: 32px calc(var(--gutter) - 12px) 24px;
+  align-self: start;
+  height: calc(100vh - var(--header));
+  position: sticky;
+  top: var(--header);
 }
 
 .sidebar nav {
@@ -783,8 +902,22 @@ fieldset {
   display: flex;
   font-size: 13px;
   gap: 12px;
-  padding: 13px 11px;
+  padding: 13px 12px;
   text-align: left;
+}
+
+.nav-item:hover {
+  color: var(--ink);
+}
+
+/* Every nav icon takes the same box, so the labels line up. */
+.nav-icon {
+  align-items: center;
+  display: inline-flex;
+  flex: none;
+  height: 16px;
+  justify-content: center;
+  width: 16px;
 }
 
 .nav-item.active {
@@ -793,56 +926,24 @@ fieldset {
   font-weight: 700;
 }
 
-.nav-pixel {
+.nav-icon.nav-pixel::before {
   background: var(--red);
+  content: "";
   height: 11px;
   width: 11px;
 }
 
-.nav-pixel.outline {
-  background: transparent;
-  border: 2px solid currentColor;
-}
-
-.nav-lines {
+.nav-icon.nav-lines::before {
   border-bottom: 2px solid currentColor;
   border-top: 2px solid currentColor;
+  content: "";
   height: 10px;
   width: 12px;
 }
 
-.sidebar-place {
-  border-top: 1px solid var(--line);
-  margin-top: 36px;
-  padding: 24px 11px;
-}
-
-.sidebar-place p,
-.sidebar-bottom p {
-  color: var(--muted);
-  font: 11px "Space Mono", monospace;
-  letter-spacing: 0.08em;
-  margin: 0 0 7px;
-  text-transform: uppercase;
-}
-
-.sidebar-place strong {
-  display: block;
-  font-size: 24px;
-  letter-spacing: -0.04em;
-}
-
-.sidebar-place span {
-  color: var(--muted);
-  display: block;
-  font-size: 12px;
-  line-height: 1.5;
-  margin-top: 6px;
-}
-
 .sidebar-bottom {
   margin-top: auto;
-  padding: 0 11px;
+  padding: 0 12px;
 }
 
 .sidebar-bottom strong {
@@ -874,8 +975,9 @@ fieldset {
 
 .dashboard-main {
   margin: 0 auto;
-  max-width: 1420px;
-  padding: 56px 5vw 100px;
+  max-width: 1500px;
+  min-width: 0;
+  padding: 56px var(--gutter) 120px;
   width: 100%;
 }
 
@@ -913,62 +1015,110 @@ fieldset {
   padding: 0 20px;
 }
 
-/* A speech bubble with three "typing" dots: this button opens a chat with the AI. */
-.assistant-chat-icon {
-  align-items: center;
-  background: white;
-  display: flex;
+/* The assistant's mark: an edelweiss (white bracts, golden florets). */
+.edelweiss {
+  display: block;
   flex: none;
-  gap: 2px;
-  height: 16px;
-  justify-content: center;
-  position: relative;
-  width: 24px;
+  overflow: visible;
 }
 
-.assistant-chat-icon::after {
-  background: white;
-  bottom: -4px;
-  clip-path: polygon(0 0, 100% 0, 0 100%);
-  content: "";
-  height: 5px;
-  left: 4px;
-  position: absolute;
-  width: 5px;
+.edelweiss-petals path {
+  fill: white;
+  stroke: var(--ink);
+  stroke-linejoin: round;
+  stroke-width: 1.3;
 }
 
-.assistant-chat-icon i {
-  animation: helvetistart-typing 1.3s ease-in-out infinite;
-  background: var(--red);
-  height: 3px;
-  width: 3px;
+.edelweiss-heart circle {
+  fill: var(--gold);
+  stroke: var(--ink);
+  stroke-width: 0.9;
 }
 
-.assistant-chat-icon i:nth-child(2) {
-  animation-delay: 0.16s;
+/* Thinking: the flower turns a quarter and closes a little, then opens again
+   (the bracts repeat every 90deg, so the loop is seamless). */
+.edelweiss.thinking .edelweiss-petals {
+  animation: edelweiss-turn 1.8s cubic-bezier(0.55, 0, 0.45, 1) infinite;
+  transform-box: view-box;
+  transform-origin: 50% 50%;
 }
 
-.assistant-chat-icon i:nth-child(3) {
-  animation-delay: 0.32s;
+.edelweiss.thinking .edelweiss-heart {
+  animation: edelweiss-glow 1.8s ease-in-out infinite;
+  transform-box: view-box;
+  transform-origin: 50% 50%;
 }
 
-@keyframes helvetistart-typing {
-  0%,
-  60%,
-  100% {
-    opacity: 0.4;
-    transform: translateY(0);
+@keyframes edelweiss-turn {
+  0% {
+    transform: rotate(0) scale(1);
   }
-  30% {
-    opacity: 1;
-    transform: translateY(-3px);
+  50% {
+    transform: rotate(45deg) scale(0.78);
+  }
+  100% {
+    transform: rotate(90deg) scale(1);
+  }
+}
+
+@keyframes edelweiss-glow {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.18);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .assistant-chat-icon i {
+  .edelweiss.thinking .edelweiss-petals {
     animation: none;
   }
+
+  .edelweiss.thinking .edelweiss-heart {
+    animation: helvetistart-pulse 1.4s ease-in-out infinite;
+  }
+}
+
+.assistant-button .edelweiss-petals path,
+.assistant-fab .edelweiss-petals path {
+  stroke: white;
+  stroke-width: 0.6;
+}
+
+/* "Ask HelvetiStart", floating at the bottom right once the title button has
+   scrolled away. Always there on phones, where the title has no button. */
+.assistant-fab {
+  align-items: center;
+  background: var(--ink);
+  border: 0;
+  bottom: 24px;
+  box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.12);
+  color: white;
+  cursor: pointer;
+  display: flex;
+  font-weight: 700;
+  gap: 11px;
+  height: 52px;
+  opacity: 0;
+  padding: 0 22px 0 18px;
+  pointer-events: none;
+  position: fixed;
+  right: var(--gutter);
+  transform: translateY(16px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 30;
+}
+
+.assistant-fab.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.assistant-fab:hover {
+  background: #000;
 }
 
 .overview-strip {
@@ -1037,6 +1187,7 @@ fieldset {
   display: grid;
   gap: 0 12px;
   grid-template-columns: auto auto;
+  justify-content: start;
 }
 
 .strip-date p {
@@ -1099,7 +1250,8 @@ fieldset {
   color: var(--muted);
   font: 700 11px "Space Mono", monospace;
   letter-spacing: 0.12em;
-  margin: 0 0 7px 72px;
+  /* In line with the stop titles: 1px border + 54px station column + 8px padding. */
+  margin: 0 0 7px 63px;
   text-transform: uppercase;
 }
 
@@ -1116,12 +1268,28 @@ fieldset {
   transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.task-row:hover,
+/* Scrolled to on phones when opened: its start sits just under the header. */
+.task-row {
+  scroll-margin-top: calc(var(--header) + 12px);
+}
+
+/* Highlighted while open. On a desktop with a mouse, also under the pointer
+   (where hovering opens it); in the phone layout rows open on a tap only, and
+   a hover highlight there stuck to a row after it was closed. */
 .task-row.expanded {
   background: var(--paper);
   border-color: var(--line);
   box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.07);
   z-index: 2;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 821px) {
+  .task-row:hover {
+    background: var(--paper);
+    border-color: var(--line);
+    box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.07);
+    z-index: 2;
+  }
 }
 
 .station-column {
@@ -1237,7 +1405,8 @@ fieldset {
   transition: grid-template-rows 0.32s ease, opacity 0.22s ease;
 }
 
-.task-row.expanded .task-expand {
+.task-row.expanded .task-expand,
+.document-row.expanded .task-expand {
   grid-template-rows: 1fr;
   opacity: 1;
 }
@@ -1403,6 +1572,12 @@ fieldset {
   font-style: normal;
 }
 
+/* The drawer is narrow: paired choices go one per line, so every label fits. */
+.profile-form .two-columns.even {
+  gap: 20px;
+  grid-template-columns: 1fr;
+}
+
 .profile-form input:disabled {
   color: var(--muted);
 }
@@ -1452,7 +1627,7 @@ fieldset {
   color: var(--muted);
   font: 10px "Space Mono", monospace;
   line-height: 1.5;
-  margin: 24px 0 0 72px;
+  margin: 24px 0 0 63px;
 }
 
 .outline-button {
@@ -1578,17 +1753,19 @@ fieldset {
   margin: 0;
 }
 
+/* Drawers are part of the page, like the sidebar: a plain border, no shadow
+   (a soft shadow spilled over the header and set them apart from the app). */
 .assistant-drawer {
   background: var(--paper);
+  border-left: 1px solid var(--line);
   bottom: 0;
-  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.14);
   display: flex;
   flex-direction: column;
   max-width: 430px;
-  padding: 36px;
+  padding: 36px var(--gutter) 20px 36px;
   position: fixed;
   right: 0;
-  top: 72px;
+  top: var(--header);
   width: 100%;
   z-index: 40;
 }
@@ -1606,25 +1783,32 @@ fieldset {
   top: 3px;
 }
 
-.assistant-message {
-  align-items: flex-start;
-  background: var(--warm);
+/* Before the first question: a short greeting, no box around it. */
+.assistant-empty {
+  align-items: center;
   display: flex;
+  flex-direction: column;
   gap: 14px;
-  margin-top: 40px;
-  padding: 18px;
+  margin: auto 0;
+  padding: 24px 12px;
+  text-align: center;
 }
 
-.assistant-message .swiss-mark {
-  flex: 0 0 auto;
-  height: 20px;
-  width: 20px;
-}
-
-.assistant-message p {
-  font-size: 13px;
-  line-height: 1.55;
+.assistant-empty p {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
   margin: 0;
+  max-width: 280px;
+}
+
+/* One quiet line under the question box, as in other AI chats. */
+.assistant-footnote {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 10px 0 0;
+  text-align: center;
 }
 
 .suggestions {
@@ -1679,25 +1863,60 @@ fieldset {
   padding-right: 4px;
 }
 
-.assistant-thread .assistant-message {
-  margin-top: 0;
-}
-
 .chat-msg {
   align-items: flex-start;
   display: flex;
   gap: 12px;
 }
 
-.chat-msg.user {
-  justify-content: flex-end;
+.chat-msg > .edelweiss {
+  margin-top: 8px;
 }
 
-.chat-msg .swiss-mark {
-  flex: 0 0 auto;
-  height: 20px;
-  margin-top: 2px;
-  width: 20px;
+/* While the assistant thinks: the moving flower and one short line. */
+.chat-msg.thinking {
+  align-items: center;
+}
+
+.chat-msg.thinking > .edelweiss {
+  margin-top: 0;
+}
+
+.chat-msg.thinking .chat-thinking {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+/* "Keep this file in your Documents?" after an answer about a shared file. */
+.save-offer-actions {
+  align-items: center;
+  display: flex;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.save-offer-actions .primary-button {
+  font-size: 12px;
+  height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  width: auto;
+}
+
+.text-button {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font: 11px "Space Mono", monospace;
+  padding: 0;
+  text-decoration: underline;
+  text-transform: uppercase;
+}
+
+.chat-msg.user {
+  justify-content: flex-end;
 }
 
 .chat-bubble {
@@ -1807,7 +2026,6 @@ fieldset {
 
 .chat-thinking {
   animation: helvetistart-pulse 1.4s ease-in-out infinite;
-  opacity: 0.6;
 }
 
 @keyframes helvetistart-pulse {
@@ -1850,8 +2068,10 @@ fieldset {
 }
 
 @media (max-width: 1050px) {
+  /* A little more room for the form, so two answers fit side by side with
+     their labels on one line. */
   .onboarding-grid {
-    grid-template-columns: 0.8fr 1fr;
+    grid-template-columns: 0.7fr 1fr;
   }
 
   .intro-panel {
@@ -1859,30 +2079,23 @@ fieldset {
     padding-right: 8%;
   }
 
+  .form-panel {
+    padding-left: 6%;
+    padding-right: 6%;
+  }
+
+  /* The sidebar becomes the header's menu, so the content gets the full
+     width and the same gutter on both sides. */
   .dashboard-layout {
-    grid-template-columns: 74px 1fr;
+    display: block;
   }
 
   .sidebar {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-
-  .nav-item {
-    justify-content: center;
-  }
-
-  .nav-item:not(.active) {
-    font-size: 0;
-  }
-
-  .nav-item.active {
-    font-size: 0;
-  }
-
-  .sidebar-place,
-  .sidebar-bottom {
     display: none;
+  }
+
+  .burger-button {
+    display: flex;
   }
 
   .overview-strip {
@@ -1940,27 +2153,31 @@ fieldset {
     top: 38px;
   }
 
-  .dashboard-layout {
-    display: block;
+  .dashboard-main {
+    padding-top: 38px;
   }
 
-  .sidebar {
+  /* On phones the floating button is the way to the assistant. */
+  .dashboard-title .assistant-button {
     display: none;
   }
 
-  .dashboard-main {
-    padding: 38px 22px 90px;
-  }
-
-  .dashboard-title {
-    align-items: flex-start;
-  }
-
-  .assistant-button {
-    font-size: 0;
-    gap: 0;
+  .assistant-fab {
+    border-radius: 50%;
+    bottom: 20px;
+    height: 58px;
+    justify-content: center;
     padding: 0;
-    width: 46px;
+    width: 58px;
+  }
+
+  .assistant-fab span {
+    display: none;
+  }
+
+  .assistant-fab .edelweiss {
+    height: 28px;
+    width: 28px;
   }
 
   .overview-strip {
@@ -1997,6 +2214,7 @@ fieldset {
   }
 
   .two-columns,
+  .two-columns.even,
   .choice-grid {
     grid-template-columns: 1fr;
   }
@@ -2023,9 +2241,10 @@ fieldset {
     left: 21px;
   }
 
+  /* 1px border + 44px station column + 8px padding. */
   .phase-label,
   .timeline-disclaimer {
-    margin-left: 52px;
+    margin-left: 53px;
   }
 
   .task-summary {
@@ -2083,7 +2302,31 @@ fieldset {
   }
 
   .assistant-drawer {
-    padding: 28px 22px;
+    border-left: 0;
+    max-width: none;
+    padding: 28px var(--gutter) 16px;
+  }
+
+  .app-menu {
+    left: 0;
+    right: 0;
+    width: auto;
+    border-left: 0;
+    border-right: 0;
+    padding: 12px var(--gutter);
+  }
+
+  .app-menu .nav-item {
+    padding-left: 0;
+  }
+
+  .app-menu-footer {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .drawer-heading h2 {
+    font-size: 32px;
   }
 }
 
@@ -2148,7 +2391,7 @@ input[type="file"][hidden] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 22px 16px;
+  padding: 16px;
   text-align: center;
   transition: border-color 0.2s, background 0.2s;
 }
@@ -2184,71 +2427,160 @@ input[type="file"][hidden] {
   line-height: 1.5;
 }
 
-.uploaded-documents {
+/* Colours by deadline: overdue or within a week, within a month, later, none. */
+.urgency-overdue,
+.urgency-soon {
+  --urgency: var(--red);
+}
+
+.urgency-upcoming {
+  --urgency: var(--amber);
+}
+
+.urgency-later {
+  --urgency: var(--green);
+}
+
+.urgency-none {
+  --urgency: var(--line);
+}
+
+.urgency-legend {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   list-style: none;
-  margin: 16px 0 0;
+  margin: 18px 0 0;
   padding: 0;
 }
 
-.uploaded-document {
+.urgency-legend li {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  font: 10px "Space Mono", monospace;
+  gap: 6px;
+  text-transform: uppercase;
+}
+
+.urgency-legend li::before {
+  background: var(--urgency);
+  content: "";
+  height: 8px;
+  width: 8px;
+}
+
+/* One document: a compact row that opens like a plan stop. */
+.document-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.document-row {
   background: white;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--green);
-  padding: 14px 16px;
+  border-left: 3px solid var(--urgency);
+  cursor: pointer;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.uploaded-document.processing {
-  border-left-color: var(--muted);
+.document-row.expanded {
+  border-color: var(--ink);
+  border-left-color: var(--urgency);
+  box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.07);
 }
 
-.uploaded-document.failed {
-  border-left-color: var(--red);
+@media (hover: hover) and (pointer: fine) and (min-width: 821px) {
+  .document-row:hover {
+    border-color: var(--ink);
+    border-left-color: var(--urgency);
+    box-shadow: 5px 5px 0 rgba(21, 21, 21, 0.07);
+  }
 }
 
-.uploaded-document-head {
-  align-items: flex-start;
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
+.document-row.processing {
+  --urgency: var(--muted);
 }
 
-.uploaded-document-head > div {
+.document-row.failed {
+  --urgency: var(--red-dark);
+}
+
+.document-row-summary {
+  align-items: center;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto 20px;
+  min-height: 58px;
+  padding: 9px 4px 9px 14px;
+}
+
+.document-row-titles {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.uploaded-document-head strong {
+.document-row-titles strong {
   font-size: 14px;
-  overflow-wrap: anywhere;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
-.uploaded-document-head span {
+.document-row-titles span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.document-status {
-  flex-shrink: 0;
-  font: 10px "Space Mono", monospace;
-  letter-spacing: 0.06em;
+.document-row-meta {
+  color: var(--urgency);
+  font: 700 10px "Space Mono", monospace;
+  text-align: right;
   text-transform: uppercase;
 }
 
-.document-status.ready {
-  color: var(--green) !important;
+.urgency-none .document-row-meta {
+  color: var(--muted);
 }
 
-.document-status.failed {
-  color: var(--red-dark) !important;
-}
-
-.document-status.processing {
+.document-row-meta.processing {
   animation: document-pulse 1.4s ease-in-out infinite;
+  color: var(--muted);
+}
+
+.document-row .expand-symbol {
+  font-size: 16px;
+  height: auto;
+}
+
+.document-row-body {
+  border-top: 1px solid var(--line);
+  margin: 0 14px;
+  padding: 4px 0 14px;
+}
+
+.document-deadline {
+  border-left: 2px solid var(--urgency);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 12px 0 0;
+  padding: 2px 0 2px 10px;
+}
+
+.document-deadline span {
+  color: var(--urgency);
+  display: block;
+  font: 700 10px "Space Mono", monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 @keyframes document-pulse {
@@ -2300,9 +2632,16 @@ input[type="file"][hidden] {
 }
 
 .document-actions {
+  align-items: baseline;
   display: flex;
   gap: 16px;
   margin-top: 12px;
+}
+
+.document-actions small {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: auto;
 }
 
 .document-actions button {
@@ -2316,7 +2655,7 @@ input[type="file"][hidden] {
   text-transform: uppercase;
 }
 
-.document-actions button:last-child {
+.document-actions button + button {
   color: var(--muted);
 }
 
@@ -2459,7 +2798,7 @@ label + .fixed-field {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 20px 0 0 72px;
+  margin: 20px 0 0 63px;
 }
 
 .section-tab {
@@ -2476,9 +2815,13 @@ label + .fixed-field {
   text-transform: uppercase;
 }
 
-.section-tab span {
+.section-tab .tab-count {
   color: var(--muted);
   font-weight: 400;
+}
+
+.section-tab .tab-label-short {
+  display: none;
 }
 
 .section-tab:hover {
@@ -2491,7 +2834,7 @@ label + .fixed-field {
   color: var(--paper);
 }
 
-.section-tab.active span {
+.section-tab.active .tab-count {
   color: #c9c7c0;
 }
 
@@ -2528,8 +2871,212 @@ label + .fixed-field {
   text-transform: uppercase;
 }
 
+/* Phones: three equal tabs across the full width. */
 @media (max-width: 520px) {
   .section-tabs {
-    margin-left: 52px;
+    display: grid;
+    gap: 6px;
+    grid-template-columns: repeat(3, 1fr);
+    margin-left: 0;
   }
+
+  .section-tab {
+    flex-direction: column;
+    gap: 2px;
+    justify-content: center;
+    padding: 8px 4px;
+  }
+
+  .section-tab .tab-label {
+    display: none;
+  }
+
+  .section-tab .tab-label-short {
+    display: inline;
+  }
+}
+
+/* While the local AI writes the steps' details: the plan is already shown. */
+.plan-writing {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  font-size: 13px;
+  gap: 10px;
+  margin: 18px 0 0 63px;
+}
+
+.stop-writing {
+  animation: helvetistart-pulse 1.4s ease-in-out infinite;
+  font-style: normal;
+}
+
+@media (max-width: 520px) {
+  .plan-writing {
+    align-items: flex-start;
+    margin-left: 0;
+  }
+}
+
+/* --- Plan problems and the skiing update ----------------------------------- */
+
+.plan-note-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.plan-note-actions .outline-button {
+  height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  width: auto;
+}
+
+.plan-problem {
+  margin-left: 63px;
+}
+
+.plan-notice {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 16px 0 0 63px;
+}
+
+/* A profile update: a skier goes down the mountain where the route will be. */
+.ski-update {
+  align-items: center;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  display: grid;
+  gap: 8px 32px;
+  grid-template-columns: minmax(200px, 300px) 1fr;
+  margin: 26px 0 0 63px;
+  padding: 28px 32px;
+}
+
+.ski-scene {
+  display: block;
+  max-width: 300px;
+  overflow: visible;
+  width: 100%;
+}
+
+.ski-mountain {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.ski-snowline,
+.ski-ridge {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linejoin: round;
+  stroke-width: 1;
+}
+
+.ski-ridge {
+  opacity: 0.35;
+}
+
+.ski-trail {
+  fill: none;
+  stroke: var(--red);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.ski-skis {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-width: 1.3;
+}
+
+.ski-figure {
+  fill: none;
+  stroke: var(--ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.3;
+}
+
+.ski-head {
+  fill: var(--red);
+}
+
+.ski-copy h3 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+
+.ski-copy .eyebrow {
+  color: var(--red);
+  margin-bottom: 10px;
+}
+
+.ski-line {
+  animation: ski-line-in 0.35s ease both;
+  color: var(--muted);
+  font: 11px "Space Mono", monospace;
+  letter-spacing: 0.06em;
+  margin: 12px 0 0;
+  text-transform: uppercase;
+}
+
+@keyframes ski-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ski-line {
+    animation: none;
+  }
+}
+
+@media (max-width: 820px) {
+  .ski-update {
+    grid-template-columns: 1fr;
+    text-align: center;
+  }
+
+  .ski-scene {
+    margin: 0 auto;
+    max-width: 220px;
+  }
+}
+
+@media (max-width: 520px) {
+  .ski-update,
+  .plan-problem,
+  .plan-notice {
+    margin-left: 0;
+  }
+
+  .ski-update {
+    padding: 22px 18px;
+  }
+}
+
+/* After a refresh: a short wait for the student's own plan. */
+.resume-screen .loading-content {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.resume-screen .loading-status {
+  margin: 0;
 }

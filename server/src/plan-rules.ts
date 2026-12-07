@@ -94,6 +94,50 @@ export type PlanStep = {
 // shown with the step (fixedDeadline), so the text stays date-free.
 const NO_DATES = "Don't state any dates: this student's dates are shown with the step.";
 
+/**
+ * Steps that must be done before another. When the later step comes up in the
+ * chat and the earlier one is late, the chat says so (a module can't be chosen
+ * without the IS-Academia account whose deadline has passed).
+ */
+export const STEP_AFTER: Record<string, string[]> = {
+  // Registering needs a Swiss address (coordinator notes).
+  registration: ["housing"],
+  // Course registrations are made on IS-Academia (knowledge/bfh/journey.md).
+  modules: ["isa"],
+  "module-check": ["isa", "modules"],
+};
+
+/**
+ * How a question or an answer refers to each step. The chat uses it to find the
+ * steps a question is about, and to check every deadline an answer gives for a
+ * step against the student's plan.
+ */
+export const STEP_MENTIONS: Record<string, RegExp> = {
+  housing: /\b(accommodation|housing|flat|apartment|student lodge|rental (agreement|contract))\b/i,
+  budget: /\b(budget|proof of (funds|financial means)|living costs?|cost of living)\b/i,
+  permit: /\b(visa|entry permit)\b/i,
+  registration: /\bregist\w*\b[^.\n]{0,40}\b(city|municipality|commune|residents|migration office)\b|\bresidence permit\b|\bL permit\b|\bB permit\b/i,
+  phone: /\b(phone (number|plan)|sim card|mobile (plan|number|provider))\b/i,
+  insurance: /\b(health insurance|insurer|exemption|krankenkasse|EHIC|basic insurance)\b/i,
+  transport: /\b(travelcard|half[- ]fare|libero|SBB|GA travelcard|transport pass)\b/i,
+  work: /\b(work(ing)? (while|during|in switzerland|hours)|part-time job|student job|work permit)\b/i,
+  bank: /\b(bank account|bank|TWINT)\b/i,
+  payroll: /\b(pay ?slip|payroll|tax at source|salary)\b/i,
+  "household-fee": /\b(serafe|radio and tv|household fee)\b/i,
+  "tax-letter": /\btax (letter|return|form|declaration)\b/i,
+  "permit-renewal": /\b(renew\w*|extend\w*)\b[^.\n]{0,30}\bpermit\b/i,
+  departure: /\b(deregist\w*|leav(e|ing) switzerland|moving away)\b/i,
+  isa: /\bIS-?Academia\b|\bIS-A\b/i,
+  "name-card": /\b(name card|international family)\b/i,
+  semp: /\b(SEMP|mobility grant)\b/i,
+  modules: /\b(modules?|learning agreement|module selection)\b/i,
+  "bfh-account": /\b(BFH account|edu-?ID|campus app|multi-factor)\b/i,
+  "welcome-days": /\bwelcome days?\b/i,
+  "module-check": /\b(moodle|(add|drop)\w* (a )?modules?)\b/i,
+  exams: /\bexams?\b/i,
+  "leaving-bfh": /\b(transcript of records|end of (your )?stay|confirmation of stay)\b/i,
+};
+
 /** Phases in time order. Steps are shown grouped by phase, in this order. */
 export const PHASES = [
   "Before you arrive",

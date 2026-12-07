@@ -14,7 +14,7 @@
 // says something different.
 
 import { addColumnIfMissing, db } from "./db.js";
-import { chat, embedMany, EXTRACT_MODEL, stripThinking } from "./llm.js";
+import { afterStudents, chat, embedMany, EXTRACT_MODEL, stripThinking } from "./llm.js";
 import { retrieve, RetrievedChunk } from "./knowledge.js";
 import { numbersSupported, quantities, Quantity } from "./grounding.js";
 
@@ -367,6 +367,8 @@ export async function extractFacts(): Promise<FactsReport> {
   for (const q of FACT_QUESTIONS) {
     let fact: Awaited<ReturnType<typeof extractOne>> = null;
     try {
+      // Extraction is slow (up to a minute per fact): never make a student wait behind it.
+      await afterStudents();
       fact = await extractOne(q);
     } catch (err) {
       console.warn(`Fact ${q.id}: ${(err as Error).message}`);

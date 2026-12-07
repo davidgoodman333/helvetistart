@@ -1,3 +1,5 @@
+import { totalmem } from "node:os";
+
 // Thin client for the LOCAL language model, served by Ollama on this machine.
 // No external AI service is contacted — only http://localhost:11434.
 // The model is configurable so we can swap Qwen3 <-> Apertus with one env var.
@@ -36,10 +38,47 @@ export type ToolSpec = {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 };
 
+// --- Students first -------------------------------------------------------------
+// Ollama answers one request after another, so a student's plan or question
+// would otherwise queue behind background work (pre-writing plan steps,
+// re-extracting key facts) that can take a minute per call. Requests a student
+// is waiting for are counted here; background work checks in between its calls.
+let studentsWaiting = 0;
+// When a student last used the app (start-up counts: someone just started it).
+let lastStudentAt = Date.now();
+
+/** Run work a student is waiting for: background model calls pause meanwhile. */
+export async function forStudent<T>(work: () => Promise<T>): Promise<T> {
+  studentsWaiting++;
+  lastStudentAt = Date.now();
+  try {
+    return await work();
+  } finally {
+    studentsWaiting--;
+    lastStudentAt = Date.now();
+  }
+}
+
+/** Someone opened the app (or used it without a model call). */
+export function noteStudentActivity(): void {
+  lastStudentAt = Date.now();
+}
+
+/** How long nobody has used the app, in milliseconds. */
+export function idleFor(): number {
+  return studentsWaiting > 0 ? 0 : Date.now() - lastStudentAt;
+}
+
+/** Background work calls this before each model call: it returns once no student is waiting. */
+export async function afterStudents(): Promise<void> {
+  while (studentsWaiting > 0) await new Promise((resolve) => setTimeout(resolve, 500));
+}
+
 /** Is the local Ollama server reachable? */
 export async function llmAvailable(): Promise<boolean> {
   try {
-    const res = await fetch(`${OLLAMA_URL}/api/tags`);
+    // A hung Ollama mustn't hang whoever is asking.
+    const res = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(3000) });
     return res.ok;
   } catch {
     return false;
@@ -188,17 +227,49 @@ export async function embed(text: string, kind: "query" | "document"): Promise<n
  * It must use the same num_ctx as chat(): Ollama reloads a model when it changes.
  */
 export async function warmUp(): Promise<void> {
-  await Promise.all([
-    fetch(`${OLLAMA_URL}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: LLM_MODEL,
-        messages: [],
-        keep_alive: KEEP_ALIVE,
-        options: { num_ctx: NUM_CTX },
-      }),
+  // One after the other: loading both at once, when memory is short, made
+  // Ollama evict one model to load the other, and back again.
+  const res = await fetch(`${OLLAMA_URL}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: LLM_MODEL,
+      messages: [],
+      keep_alive: KEEP_ALIVE,
+      options: { num_ctx: NUM_CTX },
     }),
-    embed("warm-up", "query"),
-  ]);
+  });
+  if (!res.ok) throw new Error(`Loading ${LLM_MODEL} failed (${res.status}): ${await res.text()}`);
+  await embed("warm-up", "query");
+  await checkMemoryUse();
+}
+
+let memoryWarned = false;
+
+/**
+ * Warn (once) when the loaded models take more than half of this computer's
+ * memory. The usual cause is OLLAMA_NUM_PARALLEL above 1: Ollama then reserves
+ * memory for that many conversations at once (4 x 12288 tokens of context made
+ * qwen3:8b need 11.6 GB on a 16 GB Mac, which pushed everything else into swap
+ * and made the laptop unusable).
+ */
+async function checkMemoryUse(): Promise<void> {
+  if (memoryWarned) return;
+  try {
+    const { models = [] } = (await (await fetch(`${OLLAMA_URL}/api/ps`)).json()) as {
+      models?: { name: string; size: number }[];
+    };
+    const used = models.reduce((sum, m) => sum + m.size, 0);
+    if (used <= totalmem() * 0.5) return;
+    memoryWarned = true;
+    const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
+    console.warn(
+      `Ollama is using ${gb(used)} GB of this computer's ${gb(totalmem())} GB ` +
+        `(${models.map((m) => `${m.name} ${gb(m.size)} GB`).join(", ")}). ` +
+        "Other apps may slow down. If OLLAMA_NUM_PARALLEL is set above 1, set it to 1 " +
+        "(launchctl setenv OLLAMA_NUM_PARALLEL 1) and restart Ollama.",
+    );
+  } catch {
+    // only a hint: never fail the warm-up over it
+  }
 }

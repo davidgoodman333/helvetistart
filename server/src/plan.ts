@@ -26,7 +26,7 @@
 
 import { createHash } from "node:crypto";
 import { db } from "./db.js";
-import { chat, LLM_MODEL, llmAvailable, stripThinking } from "./llm.js";
+import { afterStudents, chat, forStudent, LLM_MODEL, llmAvailable, stripThinking } from "./llm.js";
 import {
   audienceFor,
   chunkKey,
@@ -261,6 +261,28 @@ async function writeStep(user: string): Promise<StepText> {
   return JSON.parse(stripThinking(reply)) as StepText;
 }
 
+// Steps being written right now, by cache key. A student's plan that needs a
+// step the background is already writing (e.g. one started when they pressed
+// "Continue") waits for that write instead of starting the same one again.
+const inflight = new Map<string, Promise<StepText>>();
+
+/** The step's text: stored, being written, or written now (and stored). */
+function writeStepOnce(p: PreparedStep): Promise<StepText> {
+  const stored = readCachedStep(p.key);
+  if (stored) return Promise.resolve(stored);
+  let pending = inflight.get(p.key);
+  if (!pending) {
+    pending = writeStep(p.user)
+      .then((text) => {
+        writeCachedStep(p.key, p.step.id, text);
+        return text;
+      })
+      .finally(() => inflight.delete(p.key));
+    inflight.set(p.key, pending);
+  }
+  return pending;
+}
+
 // --- Checks on what the model wrote ---------------------------------------------
 
 // When a deadline can't be backed by the evidence, the step's phase gives a
@@ -450,6 +472,42 @@ async function prepareSteps(profile: Profile, audience: Audience): Promise<Prepa
   });
 }
 
+/** A step as the plan shows it, for the chat: its deadline is the plan's, word for word. */
+export type TimelineStop = {
+  stepId: string;
+  title: string;
+  phase: string;
+  section: string;
+  deadline: string;
+  alert?: string;
+  /** What the step's text must explain (from the rules). */
+  brief: string;
+};
+
+/**
+ * The student's plan without writing anything: each step with the deadline and
+ * late warning the dashboard shows (the stored text where there is one, else
+ * the same default the plan starts with). The chat reads this, so the chat and
+ * the plan can never give a step two different dates.
+ */
+export async function planTimeline(profile: Profile, audience: Audience): Promise<TimelineStop[]> {
+  const prepared = await prepareSteps(profile, audience);
+  const allFacts = loadFacts(audience);
+  const allowedForms = new Set(formsFor(audience).map((f) => f.id));
+  return prepared.map((p) => {
+    const stop = resolveStop(p.step, readCachedStep(p.key) ?? {}, p.evidence, p.facts, allFacts, allowedForms, profile);
+    return {
+      stepId: p.step.id,
+      title: p.step.title,
+      phase: p.step.phase,
+      section: p.step.section,
+      deadline: stop.deadline,
+      ...(stop.alert ? { alert: stop.alert } : {}),
+      brief: p.step.brief,
+    };
+  });
+}
+
 export type PlanEvent =
   | { type: "plan"; stops: PlanStop[] }
   | { type: "step"; index: number; stop: PlanStop }
@@ -471,21 +529,18 @@ export type PlanResult = {
 // number here is harmless without it and faster with it.
 const CONCURRENCY = Math.max(1, Number(process.env.PLAN_CONCURRENCY ?? 2));
 
-// Students being served right now: background pre-writing waits for them.
-let liveRequests = 0;
-
 /**
  * Build the plan. `onEvent` receives the skeleton at once and each step when
  * its text is ready, so the app can show the plan while it is being written.
  * `fresh` ignores stored steps (used by the benchmark).
  */
-export async function buildPlan(
+export function buildPlan(
   profile: Profile,
   audience: Audience,
   opts: { fresh?: boolean; onEvent?: (event: PlanEvent) => void } = {},
 ): Promise<PlanResult> {
-  liveRequests++;
-  try {
+  // A student is waiting: background model calls pause until the plan is done.
+  return forStudent(async () => {
     const prepared = await prepareSteps(profile, audience);
     const allFacts = loadFacts(audience);
     const allowedForms = new Set(formsFor(audience).map((f) => f.id));
@@ -520,8 +575,8 @@ export async function buildPlan(
         const p = prepared[i];
         let text: StepText = {};
         try {
-          text = await writeStep(p.user);
-          writeCachedStep(p.key, p.step.id, text);
+          text = opts.fresh ? await writeStep(p.user) : await writeStepOnce(p);
+          if (opts.fresh) writeCachedStep(p.key, p.step.id, text);
           written++;
         } catch (err) {
           // The step is known without the model: it keeps its short default text.
@@ -545,9 +600,7 @@ export async function buildPlan(
     };
     opts.onEvent?.({ type: "done", plan });
     return plan;
-  } finally {
-    liveRequests--;
-  }
+  });
 }
 
 // --- Writing steps ahead of time -------------------------------------------------
@@ -558,7 +611,8 @@ export async function buildPlan(
 const CHOICES = {
   university: ["BFH Business School"],
   // The rules tell exchange, double degree and (full) degree students apart.
-  degree: ["Exchange semester", "Double degree", "Master’s degree"],
+  // (Master's students aren't offered: BFH's rules for them aren't known yet.)
+  degree: ["Exchange semester", "Double degree", "Bachelor’s degree"],
   // The travelcard step tells under 25 from 25 and over.
   age: ["22", "30"],
   municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
@@ -618,12 +672,14 @@ export async function prewarmPlans(): Promise<void> {
       const started = Date.now();
       let done = 0;
       for (const p of missing.values()) {
-        // A student is waiting: stand aside until their plan is finished.
-        while (liveRequests > 0) await new Promise((resolve) => setTimeout(resolve, 500));
+        // A student is waiting, or one in onboarding has steps being prepared:
+        // stand aside until those are written.
+        await afterStudents();
+        while (preparing) await new Promise((resolve) => setTimeout(resolve, 500));
         if (prewarmAgain) break;
         if (readCachedStep(p.key)) continue; // a student's request wrote it meanwhile
         try {
-          writeCachedStep(p.key, p.step.id, await writeStep(p.user));
+          await writeStepOnce(p);
           done++;
         } catch (err) {
           console.warn(`Plan steps: "${p.step.id}" failed: ${(err as Error).message}`);
@@ -638,6 +694,82 @@ export async function prewarmPlans(): Promise<void> {
     console.warn(`Plan steps: pre-writing stopped: ${(err as Error).message}`);
   } finally {
     prewarming = false;
+  }
+}
+
+// --- Preparing one student's plan during onboarding ------------------------------
+// Each "Continue" in onboarding sends the answers so far. Their steps are
+// written right away, ahead of everything else in the background, so that by
+// the time the student presses "Create my plan" most of it is stored.
+//
+// Answers not given yet still have the form's default, which most students
+// keep, so the profile as sent comes first. Then every other choice for those
+// answers, nearest first (one answer changed, then two, ...): a step depends on
+// only one or two answers, so the first few variations cover almost all of them.
+
+/** Answers the student hasn't reached yet, which may still change. */
+const OPEN_CHOICES = ["degree", "municipality", "stayLength", "housingStatus", "plansToWork", "healthCoverage"] as const;
+// Enough variations to cover every step the remaining answers can lead to,
+// without preparing evidence for thousands of profiles on every click.
+const MAX_VARIATIONS = 120;
+
+let prepareQueue: PreparedStep[] = [];
+let preparing = false;
+// Counts calls, so a slower older call can't replace a newer call's queue.
+let prepareRun = 0;
+
+/** Profiles this student may still end up with, the one sent first. */
+function likelyProfiles(profile: Profile, answered: Set<string>): Profile[] {
+  const open = OPEN_CHOICES.filter((key) => !answered.has(key));
+  const profiles: Profile[] = [profile];
+  // Variations with `changes` answers different from the sent profile.
+  const vary = (from: number, changes: number, current: Profile) => {
+    if (profiles.length >= MAX_VARIATIONS) return;
+    if (changes === 0) return void profiles.push(current);
+    for (let i = from; i < open.length; i++) {
+      for (const value of CHOICES[open[i]]) {
+        if (value !== str(profile[open[i]])) vary(i + 1, changes - 1, { ...current, [open[i]]: value });
+      }
+    }
+  };
+  for (let changes = 1; changes <= open.length && profiles.length < MAX_VARIATIONS; changes++) {
+    vary(0, changes, profile);
+  }
+  return profiles;
+}
+
+/**
+ * Start writing the steps this student's plan will most likely need. Returns
+ * at once; a newer call (the student answered more) replaces the queue.
+ */
+export async function preparePlan(profile: Profile, audience: Audience, answered: string[]): Promise<void> {
+  if (!kbStatus().ready) return;
+  const run = ++prepareRun;
+  const queue: PreparedStep[] = [];
+  const seen = new Set<string>();
+  for (const candidate of likelyProfiles(profile, new Set(answered))) {
+    for (const p of await prepareSteps(candidate, audience)) {
+      if (p.evidence.length === 0 || seen.has(p.key)) continue;
+      seen.add(p.key);
+      if (!readCachedStep(p.key)) queue.push(p);
+    }
+  }
+  if (run !== prepareRun) return;
+  prepareQueue = queue;
+  if (queue.length > 0) console.log(`Plan steps: preparing ${queue.length} for a student in onboarding…`);
+  if (preparing || queue.length === 0 || !(await llmAvailable())) return;
+  preparing = true;
+  try {
+    for (let p = prepareQueue.shift(); p; p = prepareQueue.shift()) {
+      // The student's own plan request (if it has started) goes first; it
+      // reuses whatever is being written here.
+      await afterStudents();
+      await writeStepOnce(p).catch((err) =>
+        console.warn(`Plan steps: preparing "${p!.step.id}" failed: ${(err as Error).message}`),
+      );
+    }
+  } finally {
+    preparing = false;
   }
 }
 

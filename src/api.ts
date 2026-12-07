@@ -75,6 +75,8 @@ export async function getProfileDetails(
 /** Create or update the saved profile. */
 export async function saveProfile(userId: number, profile: ApiProfile): Promise<void> {
   const res = await fetch(`${API_BASE}/api/profile/${userId}`, {
+    // A save takes a fraction of a second; after 10 s something is wrong.
+    signal: AbortSignal.timeout(10_000),
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(profile),
@@ -117,6 +119,8 @@ export function clearSession(): void {
 export type AssistantSource = { n: number; refs?: number[]; title: string; url: string };
 
 export type PlanStop = {
+  /** The rule's id for the step (e.g. "isa"): stays the same when the plan is rebuilt. */
+  stepId?: string;
   phase?: string;
   title?: string;
   why?: string;
@@ -146,12 +150,58 @@ export type Plan = {
   /** Set when no plan could be generated (e.g. citizenship group not supported yet). */
   note?: string;
   unsupported?: boolean;
+  /** The plan couldn't be built because the AI or the server didn't answer: offer "Try again". */
+  retryable?: boolean;
+  /** A smaller note on a plan that was built (e.g. some steps kept their short text). */
+  notice?: string;
 };
+
+/** Is the server up, and does the local AI model answer? null: the server can't be reached. */
+export async function getHealth(): Promise<{ ok: boolean; ai: boolean } | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/health`, { signal: AbortSignal.timeout(5000) });
+    return res.ok ? ((await res.json()) as { ok: boolean; ai: boolean }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The plan steps (by id) this student has marked complete. */
+export async function getDoneSteps(userId: number): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/api/steps-done/${userId}`);
+  if (!res.ok) throw new Error("Could not load your progress.");
+  return ((await res.json()) as { done?: string[] }).done ?? [];
+}
+
+/** Save which plan steps are complete (the whole set). */
+export async function saveDoneSteps(userId: number, done: string[]): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/steps-done/${userId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ done }),
+  });
+  if (!res.ok) throw new Error("Could not save your progress.");
+}
 
 /** Have the server load the local models now, so the plan isn't also waiting on that. */
 export function warmUpModels(): void {
   fetch(`${API_BASE}/api/warmup`, { method: "POST" }).catch(() => {
     // backend not running — the plan request will report it
+  });
+}
+
+/**
+ * Called on each "Continue" in onboarding: the server starts writing the steps
+ * this student's plan will most likely need, so it is ready sooner. `answered`
+ * names the answers the student has actually given (the rest are defaults).
+ */
+export function preparePlan(profile: Partial<ApiProfile>, answered: (keyof ApiProfile)[]): void {
+  fetch(`${API_BASE}/api/plan/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile, answered }),
+  }).catch(() => {
+    // backend not running: the plan request will report it
   });
 }
 
@@ -170,8 +220,11 @@ type PlanEvent =
 export async function generatePlan(
   profile: Partial<ApiProfile>,
   onUpdate?: (plan: Plan) => void,
+  /** Aborting it stops waiting for the plan (the app's time limits). */
+  signal?: AbortSignal,
 ): Promise<Plan> {
   const res = await fetch(`${API_BASE}/api/plan/stream`, {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ profile }),
@@ -243,6 +296,8 @@ export async function askAssistant(
   signal?: AbortSignal,
   /** Documents attached to this question (already read): the answer is about them. */
   documentIds: number[] = [],
+  /** Titles of the plan steps the student has marked complete. */
+  completedSteps: string[] = [],
 ): Promise<{ answer: string; sources: AssistantSource[] }> {
   const res = await fetch(`${API_BASE}/api/assistant`, {
     method: "POST",
@@ -253,6 +308,7 @@ export async function askAssistant(
       question,
       userId,
       documentIds,
+      completedSteps,
       history: history.map(({ role, text }) => ({ role, text })),
     }),
   });
@@ -314,8 +370,18 @@ export type UploadedDocument = {
   status: "processing" | "ready" | "failed";
   error: string | null;
   documentType: string;
+  /** The document's title in English. */
+  title: string;
   summary: string;
   keyDetails: KeyDetail[];
+  /** YYYY-MM-DD the document asks the student to act by, or "". */
+  deadline: string;
+  /** What is due by the deadline. */
+  deadlineNote: string;
+  /** Kept in the Documents section (false for a file only shared in the chat). */
+  saved: boolean;
+  /** False when the file has nothing to do with the move (a photo of people, a meme). */
+  relevant: boolean;
   createdAt: string;
 };
 
@@ -360,8 +426,16 @@ export async function listDocuments(userId: number): Promise<UploadedDocument[]>
   return data.documents ?? [];
 }
 
-/** Upload a file. The server reads it in the background (status "processing"). */
-export async function uploadDocument(userId: number, original: File): Promise<UploadedDocument> {
+/**
+ * Upload a file. The server reads it in the background (status "processing").
+ * `saved: false` (a file shared in the chat) keeps it out of the Documents
+ * section until the student chooses to keep it there.
+ */
+export async function uploadDocument(
+  userId: number,
+  original: File,
+  { saved = true }: { saved?: boolean } = {},
+): Promise<UploadedDocument> {
   const file = await prepareImage(original);
   if (file.size > MAX_DOCUMENT_MB * 1024 * 1024) {
     throw new Error(`${file.name} is too large. The limit is ${MAX_DOCUMENT_MB} MB.`);
@@ -371,6 +445,7 @@ export async function uploadDocument(userId: number, original: File): Promise<Up
     headers: {
       "Content-Type": file.type || "application/octet-stream",
       "X-Filename": encodeURIComponent(file.name),
+      "X-Save": saved ? "1" : "0",
     },
     body: file,
   });
@@ -405,6 +480,14 @@ export async function waitForDocuments(
       );
     });
   }
+}
+
+/** Keep a document shared in the chat in the Documents section. */
+export async function saveDocument(userId: number, documentId: number): Promise<UploadedDocument> {
+  const res = await fetch(`${API_BASE}/api/documents/${userId}/${documentId}/save`, { method: "POST" });
+  const data = (await res.json().catch(() => ({}))) as { document?: UploadedDocument; error?: string };
+  if (!res.ok || !data.document) throw new Error(data.error ?? "Could not save the document.");
+  return data.document;
 }
 
 /** Delete an uploaded document and everything read from it. */

@@ -5,7 +5,7 @@
 // so the assistant can find the parts that answer a question.
 // Files are kept only in the local SQLite database and can be deleted at any time.
 
-import { db } from "./db.js";
+import { addColumnIfMissing, db } from "./db.js";
 import { extractText as extractPdfPages, getDocumentProxy, renderPageAsImage } from "unpdf";
 import { chunkText } from "./knowledge.js";
 import { chat, embed, embedMany, EMBED_MODEL, stripThinking, VISION_MODEL } from "./llm.js";
@@ -38,6 +38,18 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS user_document_chunks_doc ON user_document_chunks (document_id);
 `);
+
+// An English title ("Invitation to register your residence"), the date by which
+// the document asks the student to act (YYYY-MM-DD, checked against the text)
+// and what is due then. `saved`: shown in the Documents section. A file shared
+// in the chat isn't, until the student chooses to keep it there.
+addColumnIfMissing("user_documents", "title", "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing("user_documents", "deadline", "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing("user_documents", "deadline_note", "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing("user_documents", "saved", "INTEGER NOT NULL DEFAULT 1");
+// 0 for a file with nothing to do with studying or living in Switzerland (a
+// photo of people, a meme): it isn't analysed further or searched.
+addColumnIfMissing("user_documents", "relevant", "INTEGER NOT NULL DEFAULT 1");
 
 // A document still "processing" when the server stopped will never finish.
 db.prepare(
@@ -82,8 +94,18 @@ export type DocumentInfo = {
   status: "processing" | "ready" | "failed";
   error: string | null;
   documentType: string;
+  /** The document's title in English. */
+  title: string;
   summary: string;
   keyDetails: KeyDetail[];
+  /** YYYY-MM-DD the document asks the student to act by, or "". */
+  deadline: string;
+  /** What is due by the deadline, in a few words. */
+  deadlineNote: string;
+  /** Shown in the Documents section (false for a file only shared in the chat). */
+  saved: boolean;
+  /** False when the file has nothing to do with the student's move (a photo of people, a meme). */
+  relevant: boolean;
   createdAt: string;
 };
 
@@ -97,6 +119,11 @@ type DocumentRow = {
   doc_type: string;
   summary: string;
   key_details: string;
+  title: string;
+  deadline: string;
+  deadline_note: string;
+  saved: number;
+  relevant: number;
   created_at: string;
 };
 
@@ -108,12 +135,18 @@ const toInfo = (r: DocumentRow): DocumentInfo => ({
   status: r.status,
   error: r.error,
   documentType: r.doc_type,
+  title: r.title,
   summary: r.summary,
   keyDetails: JSON.parse(r.key_details) as KeyDetail[],
+  deadline: r.deadline,
+  deadlineNote: r.deadline_note,
+  saved: r.saved === 1,
+  relevant: r.relevant === 1,
   createdAt: r.created_at,
 });
 
-const INFO_COLUMNS = "id, filename, mime, size, status, error, doc_type, summary, key_details, created_at";
+const INFO_COLUMNS =
+  "id, filename, mime, size, status, error, doc_type, title, summary, key_details, deadline, deadline_note, saved, relevant, created_at";
 
 export function listDocuments(userId: number): DocumentInfo[] {
   const rows = db
@@ -127,6 +160,12 @@ export function getDocument(userId: number, id: number): DocumentInfo | undefine
     .prepare(`SELECT ${INFO_COLUMNS} FROM user_documents WHERE user_id = ? AND id = ?`)
     .get(userId, id) as DocumentRow | undefined;
   return row && toInfo(row);
+}
+
+/** Keep a document shared in the chat in the Documents section. */
+export function saveDocument(userId: number, id: number): DocumentInfo | undefined {
+  db.prepare("UPDATE user_documents SET saved = 1 WHERE user_id = ? AND id = ?").run(userId, id);
+  return getDocument(userId, id);
 }
 
 export function deleteDocument(userId: number, id: number): boolean {
@@ -238,7 +277,9 @@ async function extractText(kind: Kind, bytes: Buffer): Promise<string> {
 const SUMMARY_SCHEMA = {
   type: "object",
   properties: {
+    relevant: { type: "boolean" },
     documentType: { type: "string" },
+    title: { type: "string" },
     summary: { type: "string" },
     keyDetails: {
       type: "array",
@@ -249,11 +290,68 @@ const SUMMARY_SCHEMA = {
         required: ["label", "value"],
       },
     },
+    deadline: {
+      type: "object",
+      properties: {
+        date: { type: "string" },
+        quote: { type: "string" },
+        what: { type: "string" },
+      },
+      required: ["date", "quote", "what"],
+    },
   },
-  required: ["documentType", "summary", "keyDetails"],
+  required: ["relevant", "documentType", "title", "summary", "keyDetails", "deadline"],
 };
 
-type Analysis = { documentType: string; summary: string; keyDetails: KeyDetail[] };
+type Analysis = {
+  relevant: boolean;
+  documentType: string;
+  title: string;
+  summary: string;
+  keyDetails: KeyDetail[];
+  deadline: string;
+  deadlineNote: string;
+};
+
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, januar: 1, janvier: 1, gennaio: 1,
+  feb: 2, february: 2, februar: 2, "février": 2, fevrier: 2, febbraio: 2,
+  mar: 3, march: 3, "märz": 3, maerz: 3, mars: 3, marzo: 3,
+  apr: 4, april: 4, avril: 4, aprile: 4,
+  may: 5, mai: 5, maggio: 5,
+  jun: 6, june: 6, juni: 6, juin: 6, giugno: 6,
+  jul: 7, july: 7, juli: 7, juillet: 7, luglio: 7,
+  aug: 8, august: 8, "août": 8, aout: 8, agosto: 8,
+  sep: 9, sept: 9, september: 9, septembre: 9, settembre: 9,
+  oct: 10, okt: 10, october: 10, oktober: 10, octobre: 10, ottobre: 10,
+  nov: 11, november: 11, novembre: 11,
+  dec: 12, dez: 12, december: 12, dezember: 12, "décembre": 12, decembre: 12, dicembre: 12,
+};
+
+/**
+ * The date a quote states, as YYYY-MM-DD, or "" if it states none. Only the
+ * code reads the date, never the model: "15.01.2027", "15. Januar 2027",
+ * "15 janvier 2027", "2027-01-15" and "January 15, 2027" all work.
+ */
+export function dateIn(quote: string): string {
+  const iso = (y: number, m: number, d: number) => {
+    if (y < 100) y += 2000;
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCMonth() === m - 1 && date.getUTCDate() === d
+      ? date.toISOString().slice(0, 10)
+      : "";
+  };
+  const text = quote.toLowerCase();
+  let m = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (m) return iso(+m[1], +m[2], +m[3]);
+  m = text.match(/\b(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})\b/);
+  if (m) return iso(+m[3], +m[2], +m[1]);
+  m = text.match(/\b(\d{1,2})\.?\s+([a-zäéû]+)\.?\s+(\d{4})\b/);
+  if (m && MONTHS[m[2]]) return iso(+m[3], MONTHS[m[2]], +m[1]);
+  m = text.match(/\b([a-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})\b/);
+  if (m && MONTHS[m[1]]) return iso(+m[3], MONTHS[m[1]], +m[2]);
+  return "";
+}
 
 async function analyse(filename: string, text: string): Promise<Analysis> {
   const system = [
@@ -263,8 +361,11 @@ async function analyse(filename: string, text: string): Promise<Analysis> {
     "Common Swiss terms: Wohnsitzbescheinigung = certificate of residence; Einwohnerdienste / Einwohnerregister = residents' registration office / register; Zuzug = moving in (a place next to it is where the person moved FROM, not where they are registered); Wegzug = moving away; Kurzaufenthalt L = short-term residence permit (L permit); Aufenthalt B = residence permit (B permit); Mietvertrag = rental agreement; Mietzinsdepot / Mietkaution = rent deposit; Nebenkosten = utility costs; Krankenkasse / Grundversicherung = health insurance / basic insurance; Prämie = premium; Franchise = deductible; Frist = deadline; Prämienverbilligung = health insurance premium reduction (a cantonal subsidy towards health insurance premiums; it is NOT a tax benefit, even though tax documents are asked for as proof of income); Prämienverbilligungsantrag = application for premium reduction; Freigabequittung = release receipt (the signed sheet that releases an online application; it is handed in to the office named at the top, together with the documents it lists); Belege = supporting documents; Steuerveranlagung = tax assessment; Amt für Sozialversicherungen = Social Insurance Office.",
     "Pay slip terms (German / French): AHV / AVS = old-age and survivors' insurance; IV / AI = disability insurance; EO / APG = income compensation; ALV / AC = unemployment insurance; NBU / AANP = insurance for accidents outside work; BU / AAP = occupational accident insurance; KTG / IJM = daily sickness allowance insurance (pays wages during illness); BVG / LPP = occupational pension (2nd pillar); Quellensteuer / impôt à la source (IS) = tax at source; Bruttolohn / salaire brut = gross wage; Nettolohn / salaire net = net wage; 13. Monatslohn / 13e salaire = 13th-month wage. These deductions are social insurance contributions, not tax, unless the line is tax at source. Health insurance premiums are never deducted from wages in Switzerland.",
     "Fields:",
+    "- relevant: true if this is something an international student could need help with for studying or living in Switzerland: a letter or form from an authority, a university, a landlord, an insurer, a bank or an employer; a contract, policy, invoice, pay slip, certificate, ID or permit; study or course information. false for anything else: a photo of people, places, food or objects, a meme, a screenshot of a chat or a game, or text with nothing to do with studying or living in Switzerland. When false, keep the other fields minimal (summary: one short sentence on what it shows; keyDetails: []; deadline fields \"\").",
     '- documentType: what the document is, in a few words (e.g. "Rental agreement", "Admission letter").',
+    '- title: the document\'s own title or subject line, translated into English, at most 8 words. Translate what THIS document\'s own heading or subject says; do not summarise. If it has none, describe it in that many words.',
     "- summary: two or three sentences: who issued it, what it is about, and anything the student must do or note (deadlines, payments, conditions). Only state an obligation the document itself states.",
+    '- deadline: the date by which the document asks the student to do something (pay, reply, register, hand something in). `quote`: those words of the document copied EXACTLY as written, including the date, e.g. "bis spätestens 15. Januar 2027". `date`: that date as YYYY-MM-DD. `what`: what is due, in English, at most 6 words. If the document sets no deadline for the student, all three are "". A date the document was written or issued on is not a deadline.',
     "- keyDetails: up to 8 of the most useful facts, e.g. names, dates, amounts, addresses, reference numbers, deadlines. Keep each value short (a few words). Copy names, dates, amounts, addresses and reference numbers EXACTLY as written in the document, including the date format, but write any other words in English.",
   ].join("\n");
   const user = `File name: ${filename}\n\nDOCUMENT TEXT:\n${text.slice(0, SUMMARY_CHARS)}${
@@ -288,7 +389,24 @@ async function analyse(filename: string, text: string): Promise<Analysis> {
     .split(/(?<=[.!?])\s+/)
     .filter((sentence) => numbersSupported(sentence, text))
     .join(" ");
-  return { documentType: str(parsed.documentType) || "Document", summary, keyDetails };
+  // The deadline counts only if its quote is really in the document and the
+  // date the code reads from that quote is the date the model gave.
+  const deadlineRaw = (parsed as { deadline?: { date?: unknown; quote?: unknown; what?: unknown } }).deadline;
+  const quote = str(deadlineRaw?.quote);
+  const flat = (t: string) => t.replace(/\s+/g, " ").toLowerCase();
+  const deadline =
+    quote && flat(text).includes(flat(quote)) && dateIn(quote) === str(deadlineRaw?.date) ? dateIn(quote) : "";
+  return {
+    // A file the model can't place stays relevant: better to analyse a letter
+    // than to turn it away.
+    relevant: (parsed as { relevant?: unknown }).relevant !== false,
+    documentType: str(parsed.documentType) || "Document",
+    title: str(parsed.title).replace(/[.:]$/, "") || str(parsed.documentType),
+    summary,
+    keyDetails,
+    deadline,
+    deadlineNote: deadline ? str(deadlineRaw?.what) : "",
+  };
 }
 
 // --- Processing ---------------------------------------------------------------
@@ -300,12 +418,14 @@ let queue: Promise<void> = Promise.resolve();
 export function addDocument(
   userId: number,
   file: { filename: string; mime: string; bytes: Buffer },
+  /** False for a file shared in the chat: it isn't listed in Documents until saved. */
+  saved = true,
 ): DocumentInfo {
   const kind = documentKind(file.filename, file.mime);
   if (!kind) throw new Error(`Unsupported file type. Upload a ${SUPPORTED_TYPES} file.`);
   const info = db
-    .prepare("INSERT INTO user_documents (user_id, filename, mime, size) VALUES (?, ?, ?, ?)")
-    .run(userId, file.filename, file.mime, file.bytes.length);
+    .prepare("INSERT INTO user_documents (user_id, filename, mime, size, saved) VALUES (?, ?, ?, ?, ?)")
+    .run(userId, file.filename, file.mime, file.bytes.length, saved ? 1 : 0);
   const id = Number(info.lastInsertRowid);
   queue = queue.then(() => processDocument(id, kind, file.filename, file.bytes));
   return getDocument(userId, id)!;
@@ -316,9 +436,11 @@ async function processDocument(id: number, kind: Kind, filename: string, bytes: 
   try {
     if (!stillThere()) return; // deleted while waiting in the queue
     const text = await extractText(kind, bytes);
-    const chunks = chunkText(text.replace(/\s+/g, " ")).slice(0, MAX_CHUNKS);
-    const vectors = await embedMany(chunks, "document");
     const analysis = await analyse(filename, text);
+    // A file unrelated to the move isn't split up and embedded: it is never
+    // searched or used in an answer.
+    const chunks = analysis.relevant ? chunkText(text.replace(/\s+/g, " ")).slice(0, MAX_CHUNKS) : [];
+    const vectors = chunks.length ? await embedMany(chunks, "document") : [];
     if (!stillThere()) return;
     const insert = db.prepare(
       `INSERT INTO user_document_chunks (document_id, chunk_index, text, embedding, embed_model)
@@ -328,9 +450,20 @@ async function processDocument(id: number, kind: Kind, filename: string, bytes: 
       chunks.forEach((chunk, i) => insert.run(id, i, chunk, JSON.stringify(vectors[i]), EMBED_MODEL));
       db.prepare(
         `UPDATE user_documents
-            SET status = 'ready', error = NULL, text = ?, doc_type = ?, summary = ?, key_details = ?
+            SET status = 'ready', error = NULL, text = ?, doc_type = ?, title = ?, summary = ?,
+                key_details = ?, deadline = ?, deadline_note = ?, relevant = ?
           WHERE id = ?`,
-      ).run(text, analysis.documentType, analysis.summary, JSON.stringify(analysis.keyDetails), id);
+      ).run(
+        text,
+        analysis.documentType,
+        analysis.title,
+        analysis.summary,
+        JSON.stringify(analysis.keyDetails),
+        analysis.deadline,
+        analysis.deadlineNote,
+        analysis.relevant ? 1 : 0,
+        id,
+      );
     })();
   } catch (err) {
     const message = (err as Error).message;
@@ -393,7 +526,7 @@ export async function retrieveDocumentChunks(
 /** A short overview of every document the student has uploaded, for the prompt. */
 export function documentOverview(userId: number): string {
   return listDocuments(userId)
-    .filter((d) => d.status === "ready")
+    .filter((d) => d.status === "ready" && d.relevant)
     .map((d) => `- "${d.filename}" (${d.documentType}): ${d.summary}`)
     .join("\n");
 }

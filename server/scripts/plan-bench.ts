@@ -114,7 +114,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "degree-city-of-bern",
-    profile: { ...base, degree: "Master’s degree", stayLength: "Longer than a year" },
+    profile: { ...base, degree: "Bachelor’s degree", stayLength: "Longer than a year" },
     forms: ["bern-eu-student-registration"],
     noForms: ["bern-exchange-registration", "bern-departure-abroad", "bfh-isa-registration"],
     // Staying for years: the permit is renewed; leaving isn't planned yet.

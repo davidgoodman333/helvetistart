@@ -11,11 +11,15 @@ import {
   getProfileDetails,
   generatePlan,
   getProfile,
+  getDoneSteps,
+  getHealth,
   getStopFeedback,
   loadSession,
+  preparePlan,
   login,
   Plan,
   PlanStop,
+  saveDoneSteps,
   saveProfile,
   saveSession,
   warmUpModels,
@@ -23,6 +27,7 @@ import {
   deleteDocument,
   listDocuments,
   MAX_DOCUMENT_MB,
+  saveDocument,
   UploadedDocument,
   uploadDocument,
   waitForDocuments,
@@ -33,6 +38,7 @@ import {
 function planToTasks(stops: PlanStop[]): Task[] {
   return stops.map((s, i) => ({
     id: i + 1,
+    stepId: s.stepId || "",
     phase: s.phase || "Your steps",
     title: s.title || `Step ${i + 1}`,
     description: s.why || "",
@@ -60,7 +66,31 @@ const SECTION_LABELS: Record<Section, string> = {
   bfh: "At BFH",
 };
 
-type Screen = "onboarding" | "loading" | "dashboard";
+/** The same, on a phone's narrow tabs. */
+const SHORT_SECTION_LABELS: Record<Section, string> = {
+  switzerland: "Switzerland",
+  bfh: "BFH",
+};
+
+type Screen = "onboarding" | "loading" | "dashboard" | "resuming";
+
+/** Onboarding saves these at the end, so a saved profile with them was finished. */
+function finishedOnboarding(saved: ApiProfile): boolean {
+  return Boolean(saved.firstName?.trim() && saved.nationality?.trim() && saved.age?.trim());
+}
+
+// Plan time limits (see buildPlan): measured outline 1–12 s, ~15–30 s per step.
+const OUTLINE_TIMEOUT_MS = 25_000;
+const STALL_TIMEOUT_MS = 90_000;
+// The AI animation after onboarding, and the skiing one after a profile
+// update, show at least this long, even when the plan is ready at once.
+const MIN_INTRO_MS = 3_000;
+// When the outline comes after the bar would have been full, the bar takes
+// this long to go from 90% to 100% before the plan appears.
+const OUTLINE_FINISH_MS = 400;
+// The full bar stays on screen this long, so the student sees it reach 100%.
+const HOLD_FULL_MS = 250;
+const MIN_UPDATE_MS = 2_400;
 
 type Profile = {
   email: string;
@@ -82,6 +112,8 @@ type Profile = {
 
 type Task = {
   id: number;
+  /** The rule's step id: what "done" is saved under, so it survives a rebuilt plan. */
+  stepId?: string;
   phase: string;
   title: string;
   description: string;
@@ -203,6 +235,14 @@ const tasks: Task[] = [
   },
 ];
 
+/** The answers each onboarding step asks for (step 0 is the email sign-in). */
+const ANSWERED_BY_STEP: (keyof Profile)[][] = [
+  [],
+  ["firstName", "age", "nationality"],
+  ["degree", "municipality", "stayLength"],
+  ["arrival", "housingStatus", "plansToWork", "healthCoverage"],
+];
+
 const onboardingCopy = [
   {
     eyebrow: "Your Swiss start",
@@ -288,17 +328,171 @@ function MatterhornOutline() {
   );
 }
 
+/**
+ * The assistant's mark: an edelweiss. While the assistant is thinking, the
+ * flower turns and closes a little, then opens again.
+ */
+function EdelweissIcon({ thinking = false, size = 22 }: { thinking?: boolean; size?: number }) {
+  // Edelweiss bracts are uneven: four long ones and four shorter ones between them.
+  const petal = (length: number) =>
+    `M16 16C${16 - length * 0.2} ${16 - length * 0.3} ${16 - length * 0.17} ${16 - length * 0.75} 16 ${16 - length}` +
+    `C${16 + length * 0.17} ${16 - length * 0.75} ${16 + length * 0.2} ${16 - length * 0.3} 16 16Z`;
+  return (
+    <svg
+      aria-hidden="true"
+      className={`edelweiss ${thinking ? "thinking" : ""}`}
+      height={size}
+      viewBox="0 0 32 32"
+      width={size}
+    >
+      <g className="edelweiss-petals">
+        {[0, 45, 90, 135, 180, 225, 270, 315].map((angle, i) => (
+          <path d={petal(i % 2 === 0 ? 13.5 : 10)} key={angle} transform={`rotate(${angle} 16 16)`} />
+        ))}
+      </g>
+      <g className="edelweiss-heart">
+        <circle cx="16" cy="16" r="2.3" />
+        <circle cx="13.3" cy="14.6" r="1.6" />
+        <circle cx="18.7" cy="14.6" r="1.6" />
+        <circle cx="14.1" cy="18.4" r="1.6" />
+        <circle cx="17.9" cy="18.4" r="1.6" />
+      </g>
+    </svg>
+  );
+}
+
+function BurgerIcon({ open }: { open: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20">
+      {open ? (
+        <path d="M4 4l12 12M16 4L4 16" />
+      ) : (
+        <path d="M2 5h16M2 10h16M2 15h16" />
+      )}
+    </svg>
+  );
+}
+
+/** One entry of the dashboard's navigation (the sidebar, or the menu on smaller screens). */
+type NavItem = { id: string; label: string; icon: string; active: boolean; onClick: () => void };
+
+function NavIcon({ icon }: { icon: string }) {
+  return icon === "edelweiss" ? (
+    <span className="nav-icon">
+      <EdelweissIcon size={16} />
+    </span>
+  ) : (
+    <span className={`nav-icon ${icon}`} />
+  );
+}
+
+const SKI_LINES = [
+  "Waxing the skis with your new answers",
+  "Carving a fresh route through the rules",
+  "Checking the official piste map",
+  "Dodging the paperwork moguls",
+  "Almost down at the valley station",
+];
+
+// The mountain from the start page (MatterhornOutline), and the skier's line
+// down its right flank, from the summit.
+const SKI_RIDGE =
+  "M28 570L116 526L174 470L232 436L276 364L320 324L350 252L374 218L396 128L423 57L450 166L476 228L503 260L530 336L574 388L608 462L656 503L733 552";
+const SKI_SLOPE = "M423 57L450 166L476 228L503 260L530 336L574 388L608 462L656 503L733 552";
+
+/**
+ * Shown over the route while a profile update rebuilds the plan: the start
+ * page's mountain, and a skier coming down from its summit, leaving a trail.
+ */
+function SkiUpdate() {
+  const [line, setLine] = useState(0);
+  const still = useMemo(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setLine((current) => (current + 1) % SKI_LINES.length), 1600);
+    return () => window.clearInterval(timer);
+  }, []);
+  // The skis turn with each part of the slope; the body stays upright.
+  const motion = (turn: boolean) =>
+    still ? (
+      <animateMotion path={SKI_SLOPE} keyPoints="0.55;0.55" keyTimes="0;1" dur="1s" fill="freeze" rotate={turn ? "auto" : "0"} />
+    ) : (
+      <animateMotion
+        path={SKI_SLOPE}
+        dur="2.8s"
+        repeatCount="indefinite"
+        rotate={turn ? "auto" : "0"}
+        keyPoints="0;1;1"
+        keyTimes="0;0.82;1"
+        calcMode="spline"
+        keySplines="0.4 0 0.8 1;0 0 1 1"
+      />
+    );
+  return (
+    <div className="ski-update" role="status" aria-live="polite">
+      <svg className="ski-scene" viewBox="0 30 760 560" aria-hidden="true">
+        <path className="ski-mountain" d={SKI_RIDGE} vectorEffect="non-scaling-stroke" />
+        <path className="ski-ridge" d="M320 412L372 390L407 332L456 326" vectorEffect="non-scaling-stroke" />
+        <path className="ski-snowline" d="M350 252L388 308L407 272L428 246L450 166" vectorEffect="non-scaling-stroke" />
+        <path className="ski-trail" d={SKI_SLOPE} pathLength={1} vectorEffect="non-scaling-stroke">
+          {!still && (
+            <animate attributeName="stroke-dashoffset" values="1;0;0" keyTimes="0;0.82;1" dur="2.8s" repeatCount="indefinite" />
+          )}
+        </path>
+        <g>
+          <path className="ski-skis" d="M-36 -8H32Q40 -8 42 -16" vectorEffect="non-scaling-stroke" />
+          {motion(true)}
+        </g>
+        <g>
+          {/* A skier pictogram in lines: slightly crouched, facing downhill. */}
+          <g transform="translate(0 -10) scale(4)">
+            <path className="ski-figure" d="M0 -0.5L2.6 -4.6L-0.4 -8.2L1.6 -12.6M1.3 -11.6L5.4 -8.6" vectorEffect="non-scaling-stroke" />
+            <circle className="ski-head" cx="2.9" cy="-15.4" r="2" />
+          </g>
+          {motion(false)}
+        </g>
+      </svg>
+      <div className="ski-copy">
+        <p className="eyebrow">Updating your path</p>
+        <h3>Skiing down your new details…</h3>
+        <p className="ski-line" key={line}>
+          {SKI_LINES[line]}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function AppHeader({
   compact = false,
   onReset,
   onOpenProfile,
+  profileActive = false,
   initials = "",
+  nav = [],
+  menuFooter,
+  onMenuButton,
 }: {
   compact?: boolean;
   onReset?: () => void;
   onOpenProfile?: () => void;
+  profileActive?: boolean;
   initials?: string;
+  /** Shown in the menu that replaces the sidebar on smaller screens. */
+  nav?: NavItem[];
+  menuFooter?: React.ReactNode;
+  /** Called when the menu button is pressed (the dashboard closes its drawers). */
+  onMenuButton?: () => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // The menu closes with Escape, as a dropdown should.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setMenuOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
   return (
     <header className={`app-header ${compact ? "compact" : ""}`}>
       <button className="brand" onClick={onReset} type="button" aria-label="Start over">
@@ -307,10 +501,56 @@ function AppHeader({
       </button>
       {compact && (
         <div className="header-actions">
-          <button className="avatar" type="button" aria-label="Open my profile" onClick={onOpenProfile}>
-            {initials || "Me"}
+          <button
+            className={`profile-button ${profileActive ? "active" : ""}`}
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenProfile?.();
+            }}
+          >
+            <span className="profile-initials" aria-hidden="true">
+              {initials || "Me"}
+            </span>
+            My profile
           </button>
+          {nav.length > 0 && (
+            <button
+              className="burger-button"
+              type="button"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
+              aria-expanded={menuOpen}
+              aria-controls="app-menu"
+              onClick={() => {
+                onMenuButton?.();
+                setMenuOpen((open) => !open);
+              }}
+            >
+              <BurgerIcon open={menuOpen} />
+            </button>
+          )}
         </div>
+      )}
+      {compact && menuOpen && (
+        <>
+          <div className="menu-backdrop" onClick={() => setMenuOpen(false)} />
+          <nav className="app-menu" id="app-menu" aria-label="Main">
+            {nav.map((item) => (
+              <button
+                key={item.id}
+                className={`nav-item ${item.active ? "active" : ""}`}
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  item.onClick();
+                }}
+              >
+                <NavIcon icon={item.icon} /> {item.label}
+              </button>
+            ))}
+            {menuFooter && <div className="app-menu-footer">{menuFooter}</div>}
+          </nav>
+        </>
       )}
     </header>
   );
@@ -320,7 +560,8 @@ function AppHeader({
 const OPTIONS = {
   // HelvetiStart is for BFH Business School only (coordinator interview, Dec 2026).
   university: ["BFH Business School"],
-  degree: ["Exchange semester", "Double degree", "Bachelor’s degree", "Master’s degree"],
+  // No Master's degree: BFH's rules for Master's students aren't known yet.
+  degree: ["Exchange semester", "Double degree", "Bachelor’s degree"],
   municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
   stayLength: [
     "Up to 3 months",
@@ -490,6 +731,9 @@ function Onboarding({
     }
 
     if (step < 3) {
+      // Start writing this student's plan now, from the answers so far, so it
+      // is (mostly) ready by the time they press "Create my plan".
+      if (step >= 1) preparePlan(profile, ANSWERED_BY_STEP.slice(0, step + 1).flat());
       setStep((current) => current + 1);
     } else {
       setBusy(true);
@@ -653,7 +897,7 @@ function Onboarding({
                     <option disabled>Vaud — coming soon</option>
                   </select>
                 </label>
-                <div className="two-columns">
+                <div className="two-columns even">
                   <label>
                     Where will you live?
                     <select
@@ -664,7 +908,7 @@ function Onboarding({
                     </select>
                   </label>
                   <label>
-                    How long will you stay?
+                    Length of stay
                     <select
                       value={profile.stayLength}
                       onChange={(event) => update("stayLength", event.target.value)}
@@ -681,9 +925,9 @@ function Onboarding({
               <div className="form-content">
                 <h2>A few last details</h2>
                 <p>These decide which steps you need and in what order.</p>
-                <div className="two-columns">
+                <div className="two-columns even">
                   <label>
-                    Planned arrival date
+                    Arrival date
                     <input
                       required
                       type="date"
@@ -701,9 +945,9 @@ function Onboarding({
                     </select>
                   </label>
                 </div>
-                <div className="two-columns">
+                <div className="two-columns even">
                   <label>
-                    Do you plan to work in Switzerland?
+                    Work in Switzerland?
                     <select
                       value={profile.plansToWork}
                       onChange={(event) => update("plansToWork", event.target.value)}
@@ -712,7 +956,7 @@ function Onboarding({
                     </select>
                   </label>
                   <label>
-                    Health coverage from home
+                    Current health insurance
                     <select
                       value={profile.healthCoverage}
                       onChange={(event) => update("healthCoverage", event.target.value)}
@@ -765,33 +1009,68 @@ function FormNavigation({
   );
 }
 
-function LoadingScreen({ profile, plan }: { profile: Profile; plan: Plan | null }) {
-  const [elapsed, setElapsed] = useState(0);
+/** After a refresh, while the student's plan is fetched again. */
+function ResumeScreen() {
+  return (
+    <main className="loading-screen resume-screen" role="status" aria-live="polite">
+      <div className="loading-brand">
+        <SwissMark />
+        <span>HelvetiStart</span>
+      </div>
+      <section className="loading-content">
+        <EdelweissIcon thinking size={44} />
+        <p className="loading-status">Loading your path…</p>
+      </section>
+    </main>
+  );
+}
+
+function LoadingScreen({
+  profile,
+  plan,
+  startedAt,
+  outlineAt,
+}: {
+  profile: Profile;
+  plan: Plan | null;
+  /** When the plan was requested. */
+  startedAt: number;
+  /** When its outline arrived (or the build gave up), or null while waiting. */
+  outlineAt: number | null;
+}) {
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const interval = window.setInterval(() => setElapsed((current) => current + 200), 200);
+    const interval = window.setInterval(() => setNow(Date.now()), 50);
     return () => window.clearInterval(interval);
   }, []);
 
-  // The plan's steps arrive within a second or two; the local AI then writes
-  // each step's details. The steps are listed here as they are finished, and
-  // App switches to the dashboard when the last one is done.
-  const steps = plan?.stops ?? [];
-  const written = steps.filter((step) => !step.pending).length;
-  // Before the steps are known the bar eases forward; after that it shows
-  // real progress (a step counts once its details are written).
+  // The bar fills steadily to 100% over MIN_INTRO_MS, and App shows the
+  // dashboard when it is full. Without an outline yet it stops at 90%; once
+  // the outline is in, it completes in OUTLINE_FINISH_MS (the same timing App
+  // uses, so the bar is always full when the plan appears).
+  const elapsed = now - startedAt;
+  const waiting = Math.min(90, (90 * elapsed) / MIN_INTRO_MS);
   const pct =
-    steps.length > 0
-      ? Math.max(8, Math.round((100 * written) / steps.length))
-      : Math.min(20, Math.round(20 * (1 - Math.exp(-elapsed / 3000))));
+    outlineAt === null
+      ? waiting
+      : Math.min(
+          100,
+          outlineAt - startedAt >= MIN_INTRO_MS - OUTLINE_FINISH_MS
+            ? 90 + (10 * (now - outlineAt)) / OUTLINE_FINISH_MS
+            : (100 * elapsed) / MIN_INTRO_MS,
+        );
+  const steps = plan?.stops ?? [];
   const status =
-    steps.length === 0
-      ? elapsed < 1500
-        ? "Matching your profile to Swiss rules"
-        : `Checking ${profile.canton} forms, deadlines and dependencies`
-      : written < steps.length
-        ? `Reading the official sources for step ${written + 1} of ${steps.length}`
-        : "Putting your steps in order";
+    pct >= 100
+      ? "Your path is ready"
+      : outlineAt !== null
+        ? "Putting your steps in order"
+        : elapsed < MIN_INTRO_MS / 2
+          ? "Matching your profile to Swiss rules"
+          : elapsed < MIN_INTRO_MS
+            ? `Checking ${profile.canton} forms, deadlines and dependencies`
+            : "Reading the official sources for your steps";
 
   return (
     <main className="loading-screen">
@@ -812,10 +1091,10 @@ function LoadingScreen({ profile, plan }: { profile: Profile; plan: Plan | null 
         <h1>AI is configuring your path.</h1>
         <p className="loading-status">{status}</p>
         <div className="loading-bar">
-          <span style={{ width: `${pct}%` }} />
+          <span style={{ width: `${Math.round(pct)}%` }} />
         </div>
         <div className="loading-meta">
-          <span>{pct}%</span>
+          <span>{Math.round(pct)}%</span>
           <span>Runs privately on your device · under a minute</span>
         </div>
         {steps.length > 0 && (
@@ -876,7 +1155,10 @@ function useDocuments(userId: number | null, onReady: (document: UploadedDocumen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [processing, userId]);
 
-  async function upload(files: FileList | File[]): Promise<UploadedDocument[]> {
+  async function upload(
+    files: FileList | File[],
+    options: { saved?: boolean } = {},
+  ): Promise<UploadedDocument[]> {
     if (userId == null) {
       setUploadError("Sign in to upload documents.");
       return [];
@@ -886,7 +1168,7 @@ function useDocuments(userId: number | null, onReady: (document: UploadedDocumen
     const errors: string[] = [];
     for (const file of Array.from(files)) {
       try {
-        const document = await uploadDocument(userId, file);
+        const document = await uploadDocument(userId, file, options);
         statuses.current.set(document.id, document.status);
         added.push(document);
         setDocuments((current) => [document, ...current]);
@@ -905,7 +1187,121 @@ function useDocuments(userId: number | null, onReady: (document: UploadedDocumen
     await deleteDocument(userId, documentId).catch(() => refresh());
   }
 
-  return { documents, upload, remove, uploadError, processing };
+  /** Keep a document shared in the chat in the Documents section. */
+  async function keep(documentId: number) {
+    if (userId == null) return;
+    setDocuments((current) =>
+      current.map((document) => (document.id === documentId ? { ...document, saved: true } : document)),
+    );
+    await saveDocument(userId, documentId).catch(() => refresh());
+  }
+
+  /** Newer copies of some documents (e.g. just read for the chat): shown at once. */
+  function merge(fresh: UploadedDocument[]) {
+    for (const document of fresh) statuses.current.set(document.id, document.status);
+    setDocuments((current) =>
+      current.map((document) => fresh.find((f) => f.id === document.id) ?? document),
+    );
+  }
+
+  return { documents, upload, remove, keep, merge, uploadError, processing };
+}
+
+/**
+ * Rows that open on hover (with a mouse) or on a tap, like the plan's stops.
+ * A row opened by hovering closes when the mouse leaves; one opened by a tap or
+ * click stays open until it's tapped again (otherwise layout shifts under a
+ * resting cursor would close it at once).
+ */
+function useExpandable<Id extends string | number>() {
+  const [expanded, setExpanded] = useState<Id | null>(null);
+  const hoverOpened = useRef<Id | null>(null);
+  // The open row, for the pointer handlers (they mustn't re-open a pinned row).
+  const expandedRef = useRef<Id | null>(null);
+  expandedRef.current = expanded;
+  // Hover-to-open only where there is a real hovering pointer (mouse, trackpad).
+  // Phones and tablets use taps only.
+  const canHover = useMemo(
+    () => window.matchMedia?.("(hover: hover) and (pointer: fine)").matches ?? true,
+    [],
+  );
+  const rowProps = (id: Id, onOpen?: () => void) => ({
+    onClick: () => {
+      // A click on a row the mouse just opened keeps it open (before, the
+      // click closed it again, so its details only showed while hovering).
+      if (hoverOpened.current === id) {
+        hoverOpened.current = null;
+        return;
+      }
+      onOpen?.();
+      setExpanded((current) => (current === id ? null : id));
+    },
+    // On touch screens a tap fires "enter" and then the click, which closed it again.
+    onPointerEnter: (event: React.PointerEvent) => {
+      // In the phone layout rows open on a tap or click only, even with a mouse
+      // (a narrow window): opening under a passing pointer felt random there.
+      if (!canHover || event.pointerType !== "mouse" || window.matchMedia("(max-width: 820px)").matches) return;
+      // Already open (pinned by a click): hovering it again changes nothing,
+      // so the next click closes it.
+      if (expandedRef.current === id) return;
+      hoverOpened.current = id;
+      onOpen?.();
+      setExpanded(id);
+    },
+    onPointerLeave: (event: React.PointerEvent) => {
+      if (event.pointerType !== "mouse" || hoverOpened.current !== id) return;
+      hoverOpened.current = null;
+      setExpanded((current) => (current === id ? null : current));
+    },
+  });
+  return { expanded, rowProps };
+}
+
+/**
+ * On a phone, an opened stop can start above the screen (a stop above it
+ * closed at the same time) or run below it. Once it has opened, scroll so
+ * its start sits just under the header.
+ */
+function scrollToStopOnPhones(row: HTMLElement) {
+  if (!window.matchMedia("(max-width: 820px)").matches) return;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // After the open/close animation (0.32s), when the layout has settled.
+  window.setTimeout(() => row.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" }), 340);
+}
+
+type Urgency = "overdue" | "soon" | "upcoming" | "later" | "none";
+
+/** How close a document's deadline is: what colours its row. */
+function deadlineUrgency(deadline: string, today = new Date()): { urgency: Urgency; days: number | null } {
+  const due = deadline ? new Date(`${deadline}T00:00:00`) : null;
+  if (!due || Number.isNaN(due.getTime())) return { urgency: "none", days: null };
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const days = Math.round((due.getTime() - midnight.getTime()) / 86_400_000);
+  const urgency = days < 0 ? "overdue" : days <= 7 ? "soon" : days <= 30 ? "upcoming" : "later";
+  return { urgency, days };
+}
+
+function deadlineLabel(deadline: string, days: number | null): string {
+  if (days === null) return "";
+  if (days < 0) return `Overdue · ${formatDay(deadline)}`;
+  if (days === 0) return "Due today";
+  if (days === 1) return "Due tomorrow";
+  if (days <= 7) return `Due in ${days} days`;
+  return `Due ${formatDay(deadline)}`;
+}
+
+const URGENCY_LEGEND: [Urgency, string][] = [
+  ["soon", "≤ 7 days"],
+  ["upcoming", "≤ 30 days"],
+  ["later", "Later"],
+  ["none", "No deadline"],
+];
+
+/** Documents with a deadline first, soonest first; then the rest, newest first. */
+function byDeadline(a: UploadedDocument, b: UploadedDocument): number {
+  if (a.deadline && b.deadline) return a.deadline.localeCompare(b.deadline);
+  if (a.deadline || b.deadline) return a.deadline ? -1 : 1;
+  return b.id - a.id;
 }
 
 function formatSize(bytes: number): string {
@@ -938,7 +1334,6 @@ function DocumentDropzone({
         if (!disabled && event.dataTransfer.files.length) onFiles(event.dataTransfer.files);
       }}
     >
-      <span className="nav-lines" aria-hidden="true" />
       <p>
         <strong>Drop files here</strong> or{" "}
         <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
@@ -964,67 +1359,110 @@ function DocumentDropzone({
   );
 }
 
-/** One uploaded document: what the AI understood from it. */
-function DocumentCard({
+/**
+ * One uploaded document, as a row that opens like a plan stop: its English
+ * title, the original file name, and its deadline (which colours the row).
+ */
+function DocumentRow({
   document,
+  expanded,
+  rowProps,
   onAsk,
   onDelete,
 }: {
   document: UploadedDocument;
+  expanded: boolean;
+  rowProps: ReturnType<ReturnType<typeof useExpandable<number>>["rowProps"]>;
   onAsk: () => void;
   onDelete: () => void;
 }) {
+  const ready = document.status === "ready";
+  const unrelated = ready && !document.relevant;
+  const { urgency, days } = deadlineUrgency(ready ? document.deadline : "");
+  const title = ready ? document.title || document.documentType || document.filename : document.filename;
   return (
-    <li className={`uploaded-document ${document.status}`}>
-      <div className="uploaded-document-head">
-        <div>
-          <strong>{document.filename}</strong>
-          <span>
-            {document.status === "ready" && document.documentType
-              ? `${document.documentType} · `
-              : ""}
-            {formatSize(document.size)}
-          </span>
+    <li
+      className={`document-row urgency-${urgency} ${document.status} ${expanded ? "expanded" : ""}`}
+      {...rowProps}
+    >
+      <div className="document-row-summary">
+        <div className="document-row-titles">
+          <strong>{title}</strong>
+          {ready && title !== document.filename && <span>{document.filename}</span>}
         </div>
-        <span className={`document-status ${document.status}`}>
+        <span className={`document-row-meta ${document.status}`}>
           {document.status === "processing"
             ? "Reading…"
-            : document.status === "ready"
-              ? "Understood"
-              : "Couldn't read"}
+            : document.status === "failed"
+              ? "Couldn't read"
+              : unrelated
+                ? "Not about your move"
+                : deadlineLabel(document.deadline, days)}
+        </span>
+        <span className="expand-symbol" aria-hidden="true">
+          {expanded ? "−" : "+"}
         </span>
       </div>
-      {document.status === "processing" && (
-        <p className="document-note">
-          The AI is reading this on your computer. Typed PDFs take seconds; photos and scans
-          can take a few minutes.
-        </p>
-      )}
-      {document.status === "failed" && <p className="document-note error">{document.error}</p>}
-      {document.status === "ready" && (
-        <>
-          {document.summary && <p className="document-summary">{document.summary}</p>}
-          {document.keyDetails.length > 0 && (
-            <dl className="document-details">
-              {document.keyDetails.map((detail, index) => (
-                <div key={index}>
-                  <dt>{detail.label}</dt>
-                  <dd>{detail.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </>
-      )}
-      <div className="document-actions">
-        {document.status === "ready" && (
-          <button type="button" onClick={onAsk}>
-            Ask about it
-          </button>
-        )}
-        <button type="button" onClick={onDelete}>
-          Delete
-        </button>
+      <div className="task-expand" aria-hidden={!expanded}>
+        <div className="task-expand-inner">
+          <div className="document-row-body">
+            {document.status === "processing" && (
+              <p className="document-note">
+                Being read and translated on this computer. Typed PDFs take seconds; photos and
+                scans can take a few minutes.
+              </p>
+            )}
+            {document.status === "failed" && <p className="document-note error">{document.error}</p>}
+            {unrelated && (
+              <p className="document-note">
+                This doesn't look like something about your move to Switzerland, so HelvetiStart
+                hasn't gone through it. Upload letters, contracts, forms or policies to get them
+                explained.
+              </p>
+            )}
+            {ready && !unrelated && document.deadline && (
+              <p className={`document-deadline urgency-${urgency}`}>
+                <span>Deadline</span>
+                {formatDay(document.deadline)}
+                {document.deadlineNote && ` · ${document.deadlineNote}`}
+              </p>
+            )}
+            {ready && !unrelated && document.summary && <p className="document-summary">{document.summary}</p>}
+            {ready && !unrelated && document.keyDetails.length > 0 && (
+              <dl className="document-details">
+                {document.keyDetails.map((detail, index) => (
+                  <div key={index}>
+                    <dt>{detail.label}</dt>
+                    <dd>{detail.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <div className="document-actions">
+              {ready && !unrelated && (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAsk();
+                  }}
+                >
+                  Ask about it
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDelete();
+                }}
+              >
+                Delete
+              </button>
+              <small>{formatSize(document.size)}</small>
+            </div>
+          </div>
+        </div>
       </div>
     </li>
   );
@@ -1037,6 +1475,10 @@ function Dashboard({
   onReset,
   onSaveProfile,
   onRebuildPlan,
+  onRetryPlan,
+  updatingPlan,
+  planProblem,
+  onDismissProblem,
 }: {
   profile: Profile;
   plan: Plan | null;
@@ -1044,6 +1486,12 @@ function Dashboard({
   onReset: () => void;
   onSaveProfile: (draft: Profile) => Promise<void>;
   onRebuildPlan: () => void;
+  onRetryPlan: () => void;
+  /** A profile update is rebuilding the plan: the skiing animation covers the route. */
+  updatingPlan: boolean;
+  /** Why the plan couldn't be updated (the old plan is still shown). */
+  planProblem: string | null;
+  onDismissProblem: () => void;
 }) {
   // Use the AI-generated stops when available; otherwise fall back to the
   // built-in starter list so the dashboard always renders something.
@@ -1052,19 +1500,26 @@ function Dashboard({
     [plan],
   );
 
-  const [completed, setCompleted] = useState<number[]>([]);
-  const [selectedTask, setSelectedTask] = useState<Task>(stops[0]);
-  const [expandedTask, setExpandedTask] = useState<number | null>(null);
-  // The stop the mouse opened by hovering. Only that one closes when the mouse
-  // leaves; a stop opened by a tap or click stays open until it's tapped again
-  // (otherwise layout shifts under a resting cursor would close it at once).
-  const hoverOpened = useRef<number | null>(null);
-  // Hover-to-open only where there is a real hovering pointer (mouse, trackpad).
-  // Phones and tablets use taps only.
-  const canHover = useMemo(
-    () => window.matchMedia?.("(hover: hover) and (pointer: fine)").matches ?? true,
-    [],
+  // Done steps are saved by step id (the title for the built-in starter stops),
+  // so they survive a refresh and a plan rebuilt after a profile change.
+  const [doneSteps, setDoneSteps] = useState<string[]>([]);
+  const doneKey = (task: Task) => task.stepId || task.title;
+  const completed = useMemo(
+    () => stops.filter((task) => doneSteps.includes(doneKey(task))).map((task) => task.id),
+    [stops, doneSteps],
   );
+  useEffect(() => {
+    if (userId == null) return;
+    getDoneSteps(userId)
+      .then(setDoneSteps)
+      .catch(() => {
+        // backend unreachable: start with nothing done
+      });
+  }, [userId]);
+  const [selectedTask, setSelectedTask] = useState<Task>(stops[0]);
+  // Stops and documents open on hover (mouse) or tap, the same way.
+  const { expanded: expandedTask, rowProps: stopRowProps } = useExpandable<number>();
+  const { expanded: expandedDocument, rowProps: documentRowProps } = useExpandable<number>();
   const [showEmail, setShowEmail] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
@@ -1078,8 +1533,8 @@ function Dashboard({
     setShowProfile(drawer === "profile");
     setShowDocuments(drawer === "documents");
   }
-  const openProfile = () => openDrawer("profile");
   const openAssistant = () => openDrawer("assistant");
+  const anyDrawerOpen = showAssistant || showProfile || showDocuments;
   const activeNav = showAssistant
     ? "assistant"
     : showProfile
@@ -1087,6 +1542,21 @@ function Dashboard({
       : showDocuments
         ? "documents"
         : "path";
+
+  // The "Ask HelvetiStart" button in the title scrolls away with the page; once
+  // it's out of view, the same button floats at the bottom of the screen.
+  const titleAskButton = useRef<HTMLButtonElement>(null);
+  const [titleAskVisible, setTitleAskVisible] = useState(true);
+  useEffect(() => {
+    const button = titleAskButton.current;
+    if (!button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setTitleAskVisible(entry.isIntersecting), {
+      // The fixed header covers the top 72px of the page.
+      rootMargin: "-72px 0px 0px 0px",
+    });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
 
   // When the knowledge base was last checked against the official sources.
   const [sourcesChecked, setSourcesChecked] = useState<string | null>(null);
@@ -1133,13 +1603,29 @@ function Dashboard({
     documents: uploads,
     upload,
     remove: removeUpload,
+    keep: keepUpload,
+    merge: mergeUploads,
     uploadError,
   } = useDocuments(userId, () => {});
   const attachedDocs = uploads.filter((document) => attachedIds.includes(document.id));
+  // The Documents section lists the files the student chose to keep there.
+  const savedDocs = useMemo(
+    () => uploads.filter((document) => document.saved).sort(byDeadline),
+    [uploads],
+  );
+  // Files shared in the chat: after the answer, the student is asked whether to
+  // keep each one in Documents.
+  const [saveOffers, setSaveOffers] = useState<number[]>([]);
+  // Files the student was already asked about: never asked twice, whether they
+  // said no, or just went on chatting.
+  const askedToSave = useRef(new Set<number>());
+  const offeredDocs = uploads.filter(
+    (document) => saveOffers.includes(document.id) && !document.saved && document.status === "ready",
+  );
 
   async function attachInChat(files: FileList) {
     setAttaching(true);
-    const added = await upload(files);
+    const added = await upload(files, { saved: false });
     setAttaching(false);
     setAttachedIds((current) => [...current, ...added.map((document) => document.id)]);
   }
@@ -1148,7 +1634,10 @@ function Dashboard({
   // model call): the reply when a document is sent without a question.
   const describeDocument = (document: UploadedDocument) =>
     [
-      `I've read **${document.filename}**${document.documentType ? ` (${document.documentType.toLowerCase()})` : ""}.`,
+      // The English title first, then the file name the student recognises.
+      `I've read **${document.title || document.documentType || document.filename}**${
+        document.title || document.documentType ? ` (${document.filename})` : ""
+      }.`,
       document.summary,
       ...document.keyDetails.slice(0, 5).map((detail) => `- ${detail.label}: **${detail.value}**`),
       "Ask me anything about it, for example what you need to do next.",
@@ -1164,7 +1653,8 @@ function Dashboard({
   }
 
   const firstName = profile.firstName.trim();
-  const progress = Math.round((completed.length / stops.length) * 100);
+  // Steps whose details the local AI is still writing (the plan is shown meanwhile).
+  const writingCount = stops.filter((task) => task.pending).length;
 
   // Derive the arrival strip from the known profile info.
   const arrivalDate = profile.arrival ? new Date(profile.arrival) : null;
@@ -1205,29 +1695,25 @@ function Dashboard({
     `Kind regards,${firstName ? `\n${firstName}` : ""}`,
   ];
 
-  // Every document the stops ask for, with the stops that need it.
-  const documentList = useMemo(() => {
-    const byDocument = new Map<string, Task[]>();
-    for (const task of stops) {
-      for (const document of task.documents) {
-        byDocument.set(document, [...(byDocument.get(document) ?? []), task]);
-      }
-    }
-    return [...byDocument.entries()];
-  }, [stops]);
 
   // The first stop in plan order that isn't done yet: what to do next.
   const nextStop = stops.find((task) => !completed.includes(task.id));
 
   // "In Switzerland" or "At BFH", or every stop. Stop numbers stay those of the whole plan.
-  const [sectionFilter, setSectionFilter] = useState<"all" | Section>("all");
+  // Settling in Switzerland comes first, then BFH, then everything together.
+  const [sectionFilter, setSectionFilter] = useState<"all" | Section>("switzerland");
   const hasBfhSection = stops.some((task) => task.section === "bfh");
   const sectionOf = (task: Task): Section => task.section ?? "switzerland";
+  // Progress counts the stops of the tab the student is looking at.
+  const sectionStops = () => (sectionFilter === "all" || !hasBfhSection ? stops : visibleStops);
   const visibleStops = useMemo(
     () =>
       sectionFilter === "all" ? stops : stops.filter((task) => (task.section ?? "switzerland") === sectionFilter),
     [stops, sectionFilter],
   );
+  const progressStops = sectionStops();
+  const progressDone = progressStops.filter((task) => completed.includes(task.id)).length;
+  const progress = progressStops.length ? Math.round((progressDone / progressStops.length) * 100) : 0;
 
   const groupedTasks = useMemo(
     () =>
@@ -1243,9 +1729,14 @@ function Dashboard({
   async function toggleTask(stop: Task) {
     const id = stop.id;
     const willComplete = !completed.includes(id);
-    setCompleted((current) =>
-      current.includes(id) ? current.filter((taskId) => taskId !== id) : [...current, id],
-    );
+    const key = doneKey(stop);
+    const next = willComplete ? [...doneSteps, key] : doneSteps.filter((done) => done !== key);
+    setDoneSteps(next);
+    if (userId != null) {
+      saveDoneSteps(userId, next).catch(() => {
+        // not saved: it stays done for this visit
+      });
+    }
 
     if (!willComplete) {
       setFeedback((current) => {
@@ -1276,6 +1767,8 @@ function Dashboard({
     if ((!question && withDocuments.length === 0) || chatBusy) return;
     setChatInput("");
     setAttachedIds([]);
+    // Sending another message without answering the save question means no.
+    setSaveOffers([]);
     // Error replies shown in the chat aren't part of the conversation.
     const history = messages.filter((m) => (m.role === "user" && m.text) || m.sources);
     const attachments = uploads
@@ -1290,15 +1783,37 @@ function Dashboard({
       if (withDocuments.length > 0 && userId != null) {
         setChatStage("reading");
         read = await waitForDocuments(userId, withDocuments, stop.signal);
+        // The list refreshes every few seconds; the files just read are newer.
+        mergeUploads(read);
       }
       setChatStage("answering");
-      const ready = read.filter((document) => document.status === "ready");
+      // A file with nothing to do with the move (a photo of people, a meme)
+      // isn't worked through: the assistant says so, gently, and asks what the
+      // student needs.
+      const read_ = read.filter((document) => document.status === "ready");
+      const ready = read_.filter((document) => document.relevant);
+      const unrelated = read_
+        .filter((document) => !document.relevant)
+        .map(
+          (document) =>
+            `I'm not sure how **${document.filename}** relates to your move to Switzerland, so I haven't gone through it. I can help with letters, contracts, forms, policies or anything from your university or the authorities. If there's something in it you need help with, just tell me what you'd like to know.`,
+        );
       const unreadable = read
         .filter((document) => document.status === "failed")
         .map((document) => `I couldn't read **${document.filename}**. ${document.error ?? ""}`);
-      if (!question) {
-        const text = [...ready.map(describeDocument), ...unreadable].join("\n\n");
+      // Ask once per file whether to keep it in Documents.
+      const offer = () => {
+        const unsaved = ready
+          .filter((document) => !document.saved && !askedToSave.current.has(document.id))
+          .map((document) => document.id);
+        unsaved.forEach((id) => askedToSave.current.add(id));
+        if (unsaved.length) setSaveOffers(unsaved);
+      };
+      // No question, or only unrelated files: answer without the model.
+      if (!question || (withDocuments.length > 0 && ready.length === 0 && unrelated.length > 0)) {
+        const text = [...ready.map(describeDocument), ...unrelated, ...unreadable].join("\n\n");
         setMessages((current) => [...current, { role: "ai", text }]);
+        offer();
         return;
       }
       const { answer, sources } = await askAssistant(
@@ -1308,11 +1823,14 @@ function Dashboard({
         history,
         stop.signal,
         ready.map((document) => document.id),
+        // So the assistant doesn't call a step late that the student has done.
+        stops.filter((task) => completed.includes(task.id)).map((task) => task.title),
       );
       setMessages((current) => [
         ...current,
-        { role: "ai", text: [...unreadable, answer].join("\n\n"), sources },
+        { role: "ai", text: [...unrelated, ...unreadable, answer].join("\n\n"), sources },
       ]);
+      offer();
     } catch (err) {
       if (stop.signal.aborted) {
         // Stopped by the student: take the message back out of the conversation
@@ -1336,70 +1854,73 @@ function Dashboard({
     chatStop.current?.abort();
   }
 
+  // The navigation: in the sidebar on wide screens, in the header's menu otherwise.
+  const nav: NavItem[] = [
+    { id: "path", label: "My path", icon: "nav-pixel", active: activeNav === "path", onClick: () => openDrawer(null) },
+    { id: "assistant", label: "Ask HelvetiStart", icon: "edelweiss", active: activeNav === "assistant", onClick: openAssistant },
+    { id: "documents", label: "Documents", icon: "nav-lines", active: activeNav === "documents", onClick: () => openDrawer("documents") },
+  ];
+  const sourcesInfo = (
+    <>
+      <p>Sources last checked</p>
+      <strong>{sourcesChecked ? formatDay(sourcesChecked) : "—"}</strong>
+      <details className="verify-info">
+        <summary>How we verify information</summary>
+        <p>
+          Answers come only from official federal, Canton of Bern and City of Bern pages, fetched
+          from an approved list of sites, and from BFH Business School’s own handbook and
+          information sheets for incoming students. Which steps you get, which forms and BFH’s
+          deadlines are decided by fixed rules; the AI only explains them. Any figure the AI writes
+          must appear in the sources, and pages are re-checked so changes get noticed. Always
+          confirm on the linked official source.
+        </p>
+      </details>
+    </>
+  );
+
   return (
     <main className="dashboard-shell">
       <AppHeader
         compact
         onReset={onReset}
-        onOpenProfile={openProfile}
+        // Pressing "My profile" again closes it.
+        onOpenProfile={() => openDrawer(showProfile ? null : "profile")}
+        onMenuButton={() => openDrawer(null)}
+        profileActive={showProfile}
         initials={initialsOf(profile.firstName)}
+        nav={nav}
+        menuFooter={sourcesInfo}
       />
       <div className="dashboard-layout">
         <aside className="sidebar">
-          <nav>
-            {(
-              [
-                ["path", "My path", "nav-pixel", () => openDrawer(null)],
-                ["assistant", "Ask assistant", "nav-pixel outline", openAssistant],
-                ["profile", "My profile", "nav-pixel outline", openProfile],
-                ["documents", "Documents", "nav-lines", () => openDrawer("documents")],
-              ] as const
-            ).map(([id, label, icon, onClick]) => (
+          <nav aria-label="Main">
+            {nav.map((item) => (
               <button
-                key={id}
-                className={`nav-item ${activeNav === id ? "active" : ""}`}
+                key={item.id}
+                className={`nav-item ${item.active ? "active" : ""}`}
                 type="button"
-                onClick={onClick}
+                onClick={item.onClick}
               >
-                <span className={icon} /> {label}
+                <NavIcon icon={item.icon} /> {item.label}
               </button>
             ))}
           </nav>
-          <div className="sidebar-place">
-            <p>Moving to</p>
-            <strong>{profile.canton}</strong>
-            <span>{profile.university}</span>
-          </div>
-          <div className="sidebar-bottom">
-            <p>Sources last checked</p>
-            <strong>{sourcesChecked ? formatDay(sourcesChecked) : "—"}</strong>
-            <details className="verify-info">
-              <summary>How we verify information</summary>
-              <p>
-                Answers come only from official federal, Canton of Bern and City of Bern pages,
-                fetched from an approved list of sites, and from BFH Business School’s own
-                handbook and information sheets for incoming students. Which steps you get, which
-                forms and BFH’s deadlines are decided by fixed rules; the AI only explains them.
-                Any figure the AI writes must appear in the sources, and pages are re-checked so
-                changes get noticed. Always confirm on the linked official source.
-              </p>
-            </details>
-          </div>
+          <div className="sidebar-bottom">{sourcesInfo}</div>
         </aside>
 
         <section className="dashboard-main">
           <div className="dashboard-title">
             <div>
-              <p className="eyebrow">Personal relocation path</p>
               <h1>Grüezi{firstName ? `, ${firstName}` : ""}.</h1>
               <p>Here’s your path to a smooth start in Bern.</p>
             </div>
-            <button className="assistant-button" type="button" onClick={openAssistant}>
-              <span className="assistant-chat-icon" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
+            <button
+              ref={titleAskButton}
+              className="assistant-button"
+              type="button"
+              onClick={openAssistant}
+            >
+              <EdelweissIcon />
               Ask HelvetiStart
             </button>
           </div>
@@ -1413,9 +1934,12 @@ function Dashboard({
                 <span>{progress}%</span>
               </div>
               <div>
-                <p>Your progress</p>
+                <p>
+                  Your progress
+                  {hasBfhSection && sectionFilter !== "all" && ` · ${SECTION_LABELS[sectionFilter]}`}
+                </p>
                 <strong>
-                  {completed.length} of {stops.length} stops complete
+                  {progressDone} of {progressStops.length} stops complete
                 </strong>
               </div>
             </div>
@@ -1438,7 +1962,7 @@ function Dashboard({
             </div>
             {hasBfhSection && (
               <div className="section-tabs" role="tablist" aria-label="Plan sections">
-                {(["all", "switzerland", "bfh"] as const).map((key) => {
+                {(["switzerland", "bfh", "all"] as const).map((key) => {
                   const inSection = key === "all" ? stops : stops.filter((task) => sectionOf(task) === key);
                   const done = inSection.filter((task) => completed.includes(task.id)).length;
                   return (
@@ -1450,8 +1974,13 @@ function Dashboard({
                       className={`section-tab ${sectionFilter === key ? "active" : ""}`}
                       onClick={() => setSectionFilter(key)}
                     >
-                      {key === "all" ? "All steps" : SECTION_LABELS[key]}
-                      <span>
+                      <span className="tab-label">
+                        {key === "all" ? "All steps" : SECTION_LABELS[key]}
+                      </span>
+                      <span className="tab-label-short" aria-hidden="true">
+                        {key === "all" ? "All" : SHORT_SECTION_LABELS[key]}
+                      </span>
+                      <span className="tab-count">
                         {done}/{inSection.length}
                       </span>
                     </button>
@@ -1459,12 +1988,54 @@ function Dashboard({
                 })}
               </div>
             )}
+            {planProblem && (
+              <div className="plan-note plan-problem" role="alert">
+                <strong>Your plan still shows your previous details</strong>
+                <p>
+                  {planProblem} Your new details are saved. Refresh the app, or try again in a
+                  minute.
+                </p>
+                <div className="plan-note-actions">
+                  <button className="outline-button" type="button" onClick={onRetryPlan}>
+                    Try again
+                  </button>
+                  <button className="text-button" type="button" onClick={() => window.location.reload()}>
+                    Refresh the app
+                  </button>
+                  <button className="text-button" type="button" onClick={onDismissProblem}>
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+            {updatingPlan ? (
+              <SkiUpdate />
+            ) : (
+              <>
+            {writingCount > 0 && (
+              <p className="plan-writing" role="status">
+                <EdelweissIcon thinking size={18} />
+                Writing the details of your steps from the official sources ·{" "}
+                {stops.length - writingCount} of {stops.length} ready
+              </p>
+            )}
             {plan?.note && (
               <div className="plan-note">
                 <strong>{plan.unsupported ? "Not available yet" : "No personalised plan"}</strong>
                 <p>{plan.note} Below is a general overview in the meantime.</p>
+                {plan.retryable && (
+                  <div className="plan-note-actions">
+                    <button className="outline-button" type="button" onClick={onRetryPlan}>
+                      Try again
+                    </button>
+                    <button className="text-button" type="button" onClick={() => window.location.reload()}>
+                      Refresh the app
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+            {plan?.notice && <p className="plan-notice">{plan.notice}</p>}
             <div className="train-route">
               {Object.entries(groupedTasks).map(([phase, phaseTasks]) => (
                 <div className="timeline-phase" key={phase}>
@@ -1472,27 +2043,16 @@ function Dashboard({
                   {phaseTasks.map((task) => {
                     const isDone = completed.includes(task.id);
                     const isExpanded = expandedTask === task.id;
+                    const rowProps = stopRowProps(task.id, () => setSelectedTask(task));
                     return (
                       <article
                         className={`task-row ${isExpanded ? "expanded" : ""} ${isDone ? "done" : ""}`}
                         key={task.id}
-                        onClick={() => {
-                          hoverOpened.current = null;
-                          setSelectedTask(task);
-                          setExpandedTask((current) => (current === task.id ? null : task.id));
-                        }}
-                        // Hover opens a stop only for a real mouse: on touch screens a
-                        // tap fires "enter" and then the click, which closed it again.
-                        onPointerEnter={(event) => {
-                          if (!canHover || event.pointerType !== "mouse") return;
-                          hoverOpened.current = task.id;
-                          setSelectedTask(task);
-                          setExpandedTask(task.id);
-                        }}
-                        onPointerLeave={(event) => {
-                          if (event.pointerType !== "mouse" || hoverOpened.current !== task.id) return;
-                          hoverOpened.current = null;
-                          setExpandedTask((current) => (current === task.id ? null : current));
+                        {...rowProps}
+                        onClick={(event) => {
+                          const row = event.currentTarget;
+                          rowProps.onClick();
+                          if (!isExpanded) scrollToStopOnPhones(row);
                         }}
                       >
                         <div className="station-column" aria-hidden="true">
@@ -1505,6 +2065,7 @@ function Dashboard({
                               <span className="stop-number">
                                 Stop {task.id}
                                 {hasBfhSection && sectionFilter === "all" && ` · ${SECTION_LABELS[sectionOf(task)]}`}
+                                {task.pending && <em className="stop-writing"> · writing details…</em>}
                               </span>
                               <h3>{task.title}</h3>
                               {task.alert && !isDone && <p className="task-alert">{task.alert}</p>}
@@ -1619,6 +2180,8 @@ function Dashboard({
                 </div>
               ))}
             </div>
+              </>
+            )}
             <p className="timeline-disclaimer">
               Guidance, not legal advice. Rules can change and depend on your situation: always
               confirm critical details with the responsible authority or BFH’s International
@@ -1627,6 +2190,18 @@ function Dashboard({
           </section>
         </section>
       </div>
+
+      {/* The same button, kept in reach once the title has scrolled away (always on phones). */}
+      <button
+        className={`assistant-fab ${!titleAskVisible && !anyDrawerOpen ? "visible" : ""} ${anyDrawerOpen ? "hidden" : ""}`}
+        type="button"
+        onClick={openAssistant}
+        aria-label="Ask HelvetiStart"
+        tabIndex={!titleAskVisible && !anyDrawerOpen ? 0 : -1}
+      >
+        <EdelweissIcon />
+        <span>Ask HelvetiStart</span>
+      </button>
 
       {showEmail && (
         <div className="modal-backdrop" onMouseDown={() => setShowEmail(false)}>
@@ -1683,17 +2258,15 @@ function Dashboard({
             </button>
           </div>
           <div className="assistant-thread">
-            <div className="assistant-message">
-              <SwissMark dark />
-              <p>
-                Hi{firstName ? ` ${firstName}` : ""}. Ask me anything about your move. I only answer
-                from official Swiss sources and the documents you share with me, and nothing goes to
-                an outside AI service. Use the paperclip to share a letter, contract or policy.
-              </p>
-            </div>
+            {messages.length === 0 && !chatBusy && (
+              <div className="assistant-empty">
+                <EdelweissIcon size={34} />
+                <p>Hi{firstName ? ` ${firstName}` : ""}, what would you like to know about your move?</p>
+              </div>
+            )}
             {messages.map((message, index) => (
               <div key={index} className={`chat-msg ${message.role}`}>
-                {message.role === "ai" && <SwissMark dark />}
+                {message.role === "ai" && <EdelweissIcon />}
                 <div className="chat-bubble">
                   {message.attachments && message.attachments.length > 0 && (
                     <div className="chat-bubble-files">
@@ -1730,16 +2303,45 @@ function Dashboard({
                 </div>
               </div>
             ))}
-            {chatBusy && (
-              <div className="chat-msg ai">
-                <SwissMark dark />
-                <div className="chat-bubble">
-                  <p className="chat-thinking">
-                    {chatStage === "reading"
-                      ? "Reading your document… (runs locally; press stop to cancel)"
-                      : "Checking official sources… (runs locally, ~a minute; press stop to cancel)"}
-                  </p>
+            {!chatBusy &&
+              offeredDocs.map((document) => (
+                <div key={`save-${document.id}`} className="chat-msg ai">
+                  <EdelweissIcon />
+                  <div className="chat-bubble save-offer">
+                    <p>
+                      Do you want to keep{" "}
+                      <strong>{document.title || document.documentType || document.filename}</strong> in
+                      your Documents? You can come back to it there
+                      {document.deadline ? " and see its deadline at a glance" : ""}.
+                    </p>
+                    <div className="save-offer-actions">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => {
+                          keepUpload(document.id);
+                          setSaveOffers((current) => current.filter((id) => id !== document.id));
+                        }}
+                      >
+                        Save to Documents
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setSaveOffers((current) => current.filter((id) => id !== document.id))}
+                      >
+                        No thanks
+                      </button>
+                    </div>
+                  </div>
                 </div>
+              ))}
+            {chatBusy && (
+              <div className="chat-msg ai thinking">
+                <EdelweissIcon thinking size={26} />
+                <p className="chat-thinking">
+                  {chatStage === "reading" ? "Reading your document…" : "Checking official sources…"}
+                </p>
               </div>
             )}
           </div>
@@ -1822,7 +2424,7 @@ function Dashboard({
             />
             <input
               aria-label="Ask a question"
-              placeholder="Ask about your move..."
+              placeholder="Ask about your move…"
               value={chatInput}
               onChange={(event) => setChatInput(event.target.value)}
               disabled={chatBusy}
@@ -1845,6 +2447,7 @@ function Dashboard({
               </button>
             )}
           </form>
+          <p className="assistant-footnote">Running a local model · Check details on the official source</p>
         </div>
       )}
 
@@ -1852,7 +2455,7 @@ function Dashboard({
         <div className="assistant-drawer documents-drawer">
           <div className="drawer-heading">
             <div>
-              <p className="eyebrow">Read by your local AI</p>
+              <p className="eyebrow">Translate and understand</p>
               <h2>Documents</h2>
             </div>
             <button type="button" onClick={() => openDrawer(null)}>
@@ -1860,46 +2463,39 @@ function Dashboard({
             </button>
           </div>
           <section className="documents-section">
-            <h3>Your files</h3>
             <p className="profile-intro">
-              Upload letters, contracts or policies and HelvetiStart's AI reads them, on this computer
-              only, so it can answer questions about them. Files stay in your local HelvetiStart account
-              until you delete them.
+              Upload a letter, contract or form in any language. HelvetiStart translates it and
+              explains what it means for you.
             </p>
             <DocumentDropzone onFiles={(files) => upload(files)} disabled={userId == null} />
             {userId == null && (
               <p className="document-note error">Sign in to upload documents.</p>
             )}
             {uploadError && <p className="document-note error">{uploadError}</p>}
-            {uploads.length > 0 && (
-              <ul className="uploaded-documents">
-                {uploads.map((document) => (
-                  <DocumentCard
-                    key={document.id}
-                    document={document}
-                    onAsk={() => askAboutDocument(document)}
-                    onDelete={() => removeUpload(document.id)}
-                  />
-                ))}
-              </ul>
+            {savedDocs.length > 0 && (
+              <>
+                <ul className="urgency-legend" aria-label="Colours show how soon a document is due">
+                  {URGENCY_LEGEND.map(([urgency, label]) => (
+                    <li key={urgency} className={`urgency-${urgency}`}>
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+                <ul className="document-rows">
+                  {savedDocs.map((document) => (
+                    <DocumentRow
+                      key={document.id}
+                      document={document}
+                      expanded={expandedDocument === document.id}
+                      rowProps={documentRowProps(document.id)}
+                      onAsk={() => askAboutDocument(document)}
+                      onDelete={() => removeUpload(document.id)}
+                    />
+                  ))}
+                </ul>
+              </>
             )}
           </section>
-          <h3 className="documents-subheading">What your stops ask for</h3>
-          <p className="profile-intro">Everything your stops ask you to have ready.</p>
-          {documentList.length === 0 ? (
-            <p className="profile-intro">None of your stops list documents yet.</p>
-          ) : (
-            <ul className="document-list">
-              {documentList.map(([document, tasks]) => (
-                <li key={document}>
-                  <strong>{document}</strong>
-                  <span>
-                    {tasks.map((task) => `Stop ${task.id}: ${task.title}`).join(" · ")}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
       )}
 
@@ -1909,7 +2505,11 @@ function Dashboard({
           userId={userId}
           onClose={() => setShowProfile(false)}
           onSave={onSaveProfile}
-          onRebuildPlan={onRebuildPlan}
+          onRebuildPlan={() => {
+            // Close the drawer so the student sees their plan being redone.
+            openDrawer(null);
+            onRebuildPlan();
+          }}
         />
       )}
     </main>
@@ -1949,6 +2549,14 @@ function ProfilePanel({
   const [saving, setSaving] = useState(false);
   const [saveResult, setSaveResult] = useState<"saved" | "error" | null>(null);
   const citizenship = useCitizenship(draft.nationality);
+  const updateButton = useRef<HTMLButtonElement>(null);
+
+  // After a save, bring "Update my plan" into view and focus it.
+  useEffect(() => {
+    if (saveResult !== "saved") return;
+    updateButton.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    updateButton.current?.focus({ preventScroll: true });
+  }, [saveResult]);
 
   useEffect(() => {
     if (userId == null) {
@@ -2051,19 +2659,19 @@ function ProfilePanel({
           Type of stay
           {select("degree")}
         </label>
-        <div className="two-columns">
+        <div className="two-columns even">
           <label>
             Where will you live?
             {select("municipality")}
           </label>
           <label>
-            How long will you stay?
+            Length of stay
             {select("stayLength")}
           </label>
         </div>
-        <div className="two-columns">
+        <div className="two-columns even">
           <label>
-            Planned arrival
+            Arrival date
             <input
               type="date"
               value={draft.arrival}
@@ -2075,13 +2683,13 @@ function ProfilePanel({
             {select("housingStatus")}
           </label>
         </div>
-        <div className="two-columns">
+        <div className="two-columns even">
           <label>
-            Plan to work in Switzerland?
+            Work in Switzerland?
             {select("plansToWork")}
           </label>
           <label>
-            Health coverage from home
+            Current health insurance
             {select("healthCoverage")}
           </label>
         </div>
@@ -2089,18 +2697,21 @@ function ProfilePanel({
         {saveResult === "error" && (
           <p className="form-error">Couldn't save your changes. Is the backend running?</p>
         )}
-        <button className="primary-button" type="submit" disabled={saving || !dirty}>
-          {saving ? "Saving…" : dirty ? "Save changes" : "All changes saved"}
-        </button>
-
-        {saveResult === "saved" && (
+        {saveResult === "saved" && !dirty && (
           <div className="plan-note">
             <strong>Details saved</strong>
-            <p>Your current plan was built from your previous answers. Update it so the AI uses the new details.</p>
-            <button className="outline-button" type="button" onClick={onRebuildPlan}>
-              Update my plan
-            </button>
+            <p>Your plan still uses your previous answers. Update it to use the new ones.</p>
           </div>
+        )}
+        {/* Once saved, the next step is updating the plan: the same button leads there. */}
+        {saveResult === "saved" && !dirty ? (
+          <button ref={updateButton} className="primary-button" type="button" onClick={onRebuildPlan}>
+            Update my plan <ArrowIcon />
+          </button>
+        ) : (
+          <button className="primary-button" type="submit" disabled={saving || !dirty}>
+            {saving ? "Saving…" : "Save changes"}
+          </button>
         )}
       </form>
     </div>
@@ -2124,7 +2735,8 @@ function mergeProfile(current: Profile, saved: ApiProfile): Profile {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("onboarding");
+  // Signed in before: resume (dashboard if onboarding was finished), not onboarding.
+  const [screen, setScreen] = useState<Screen>(() => (loadSession() ? "resuming" : "onboarding"));
   const [profile, setProfile] = useState(initialProfile);
   const [userId, setUserId] = useState<number | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -2138,13 +2750,21 @@ export default function App() {
     const session = loadSession();
     if (!session) return;
     setUserId(session.id);
+    // A refresh brings the student back to their plan, fetched again so
+    // anything new (updated sources, a changed profile) is in it.
     getProfile(session.id)
       .then((saved) => {
-        if (saved) setProfile((current) => mergeProfile(current, saved));
+        if (!saved) return setScreen("onboarding");
+        const merged = mergeProfile(initialProfile, saved);
+        setProfile(merged);
+        if (finishedOnboarding(saved)) void buildPlan(merged, "resume");
+        else setScreen("onboarding");
       })
       .catch(() => {
-        // backend unreachable — fall back to a normal fresh start
+        // backend unreachable: start from onboarding, which explains the problem at sign-in
+        setScreen("onboarding");
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Step 1 (email): sign in, remember the user, and load any saved details.
@@ -2156,23 +2776,131 @@ export default function App() {
     if (saved) setProfile((current) => mergeProfile(current, saved));
   }
 
-  // Show the loading screen while the LOCAL AI builds the plan, then the
-  // dashboard. The loading screen lists the steps as they are written.
-  async function buildPlan(forProfile: Profile) {
+  // A profile update rebuilds the plan in place: the dashboard keeps the old
+  // plan, shows the skiing animation over the route, and swaps in the new plan
+  // once its outline is there. If that fails, the old plan stays, with a warning.
+  const [updatingPlan, setUpdatingPlan] = useState(false);
+  // For the loading screen's bar: when the plan was asked for, and when its outline came.
+  const [planStartedAt, setPlanStartedAt] = useState(0);
+  const [outlineAt, setOutlineAt] = useState<number | null>(null);
+  const [planProblem, setPlanProblem] = useState<string | null>(null);
+
+  /**
+   * Build the plan. After onboarding the loading screen shows until the outline
+   * arrives (at least MIN_INTRO_MS, so the animation is seen), then the
+   * dashboard, where the steps fill in as the LOCAL AI writes them. After a
+   * profile update ("update") the old plan stays until the new outline is in.
+   *
+   * Time limits, from measured times: the outline takes 1–4 s when the steps
+   * are stored and up to ~12 s when they aren't, so after OUTLINE_TIMEOUT_MS
+   * the AI or server is stuck. A step takes ~15 s (~30 s under load), so
+   * STALL_TIMEOUT_MS without a new step means writing has stopped.
+   */
+  async function buildPlan(forProfile: Profile, mode: "onboarding" | "update" | "resume" = "onboarding") {
     const run = ++planRun.current;
-    setPlan(null);
-    setScreen("loading");
-    try {
-      const finished = await generatePlan(forProfile, (soFar) => {
-        if (run !== planRun.current) return;
-        setPlan(soFar);
-      });
-      if (run === planRun.current) setPlan(finished);
-    } catch {
-      if (run === planRun.current) setPlan(null); // dashboard falls back to the built-in starter stops
-    } finally {
-      if (run === planRun.current) setScreen("dashboard");
+    const current = () => run === planRun.current;
+    const started = Date.now();
+    // Returning after a refresh: no intro animation, the plan as soon as it's there.
+    const minShow = mode === "onboarding" ? MIN_INTRO_MS : mode === "update" ? MIN_UPDATE_MS : 0;
+    const stop = new AbortController();
+    let stalled = false;
+    let timer = window.setTimeout(() => stop.abort(), OUTLINE_TIMEOUT_MS);
+    const waitForNextStep = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        stalled = true;
+        stop.abort();
+      }, STALL_TIMEOUT_MS);
+    };
+
+    if (mode === "onboarding") {
+      setPlan(null);
+      setPlanStartedAt(started);
+      setOutlineAt(null);
+      setScreen("loading");
+    } else if (mode === "update") {
+      setUpdatingPlan(true);
+      setPlanProblem(null);
     }
+
+    // The plan so far; shown once the animation has had its minimum time.
+    let latest: Plan | null = null;
+    let revealed = false;
+    let revealing: Promise<void> | null = null;
+    // After onboarding, the plan appears when the loading bar is full: at
+    // MIN_INTRO_MS, or OUTLINE_FINISH_MS after a later outline.
+    const reveal = () => {
+      if (revealing) return revealing;
+      const elapsed = Date.now() - started;
+      if (mode === "onboarding" && current()) setOutlineAt(Date.now());
+      const delay =
+        mode === "onboarding"
+          ? (elapsed >= MIN_INTRO_MS - OUTLINE_FINISH_MS ? OUTLINE_FINISH_MS : MIN_INTRO_MS - elapsed) +
+            HOLD_FULL_MS
+          : Math.max(0, minShow - elapsed);
+      return (revealing = new Promise<void>((resolve) =>
+        window.setTimeout(() => {
+          if (current()) {
+            revealed = true;
+            setPlan(latest);
+            if (mode === "update") setUpdatingPlan(false);
+            else setScreen("dashboard");
+          }
+          resolve();
+        }, delay),
+      ));
+    };
+
+    try {
+      latest = await generatePlan(
+        forProfile,
+        (soFar) => {
+          if (!current() || soFar.stops.length === 0) return;
+          latest = soFar;
+          waitForNextStep();
+          if (revealed) setPlan(soFar);
+          else void reveal();
+        },
+        stop.signal,
+      );
+    } catch {
+      if (!current()) return;
+      if (latest && latest.stops.length > 0) {
+        // The outline came but the AI stopped writing: the unwritten steps keep
+        // their short default text.
+        latest = {
+          ...latest,
+          stops: latest.stops.map(({ pending: _pending, ...step }) => step),
+          notice: stalled
+            ? "Some steps show their short version: the local AI stopped responding while writing them. Update your plan later to get the details."
+            : "Some steps show their short version: the connection to HelvetiStart's server was lost. Update your plan later to get the details.",
+        };
+      } else {
+        const why = await whyNoPlan();
+        if (!current()) return;
+        if (mode === "update") {
+          // Keep the plan the student already has, and say why it's unchanged.
+          window.clearTimeout(timer);
+          setUpdatingPlan(false);
+          setPlanProblem(why);
+          return;
+        }
+        latest = { stops: [], sources: [], note: `${why} Your personalised plan couldn't be built.`, retryable: true };
+      }
+    } finally {
+      window.clearTimeout(timer);
+    }
+    if (!current()) return;
+    if (revealed) setPlan(latest);
+    else await reveal();
+  }
+
+  /** Why no plan came: the server can't be reached, the AI isn't running, or it isn't answering. */
+  async function whyNoPlan(): Promise<string> {
+    const health = await getHealth();
+    if (!health) return "HelvetiStart's server can't be reached right now.";
+    if (!health.ai) return "The local AI model isn't running right now.";
+    return "The local AI model isn't responding right now.";
   }
 
   // Finishing onboarding: save the profile, then build the plan.
@@ -2201,8 +2929,10 @@ export default function App() {
       onLogin={handleLogin}
       onComplete={handleComplete}
     />
+  ) : screen === "resuming" ? (
+    <ResumeScreen />
   ) : screen === "loading" ? (
-    <LoadingScreen profile={profile} plan={plan} />
+    <LoadingScreen profile={profile} plan={plan} startedAt={planStartedAt} outlineAt={outlineAt} />
   ) : (
     <Dashboard
       profile={profile}
@@ -2210,7 +2940,11 @@ export default function App() {
       userId={userId}
       onReset={() => setScreen("onboarding")}
       onSaveProfile={handleSaveProfile}
-      onRebuildPlan={() => buildPlan(profile)}
+      onRebuildPlan={() => buildPlan(profile, "update")}
+      onRetryPlan={() => buildPlan(profile, plan && plan.stops.length > 0 ? "update" : "onboarding")}
+      updatingPlan={updatingPlan}
+      planProblem={planProblem}
+      onDismissProblem={() => setPlanProblem(null)}
     />
   );
 }

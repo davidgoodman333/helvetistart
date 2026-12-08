@@ -31,3 +31,8 @@ interview-request-email.txt
 
 # Screenshots saved in the project root while testing
 /*.png
+
+# The developer password and the user test's entrance codes (server/src/site_gate.ts,
+# server/src/tester_codes.ts): they stay on the machine that runs the backend
+server/site_password.txt
+server/tester_codes.txt

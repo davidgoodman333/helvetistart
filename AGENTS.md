@@ -21,6 +21,10 @@ This is the canonical project structure. Start with task-relevant files below. O
 - `vite.config.ts` - Vite configuration with React, Tailwind CSS v4, and Figma Make plugins plus the `@` alias for `src`
 - `.mise.toml` - Toolchain versions for Node.js and pnpm
 
+## Backend, developer password and user test
+
+`server/` is the backend (Express + SQLite + a local model through Ollama); Vite forwards `/api` and `/__gate` to it on port 3001. As in Flatty, an optional developer password (`server/site_password.txt`, git-ignored) locks the site, and the same page takes the user test's entrance codes, one per group (W = EU West, E = EU East, N = Non-EU; `server/tester_codes.txt`, git-ignored). The questionnaire behind the "Feedback" button is `src/Feedback.tsx`, stored and scored by `server/src/user_test.ts`. See `server/README-user-test.md`.
+
 ## Dependencies
 
 - Runtime: React 19 and React DOM 19

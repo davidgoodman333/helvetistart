@@ -34,6 +34,12 @@ react(),
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
+      // The backend (server/), on one address with the app: the developer
+      // password and the user test's cookies then work as on the online site.
+      proxy: {
+        '/api': process.env.HELVETISTART_API || 'http://localhost:3001',
+        '/__gate': process.env.HELVETISTART_API || 'http://localhost:3001',
+      },
       watch: {
         ignored: [
           '**/.figma/**',

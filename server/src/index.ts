@@ -1,5 +1,12 @@
+import * as accounts from "./accounts.js";
 import express from "express";
 import cors from "cors";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { currentTester, ENABLED as SITE_GATE, isDeveloper, siteGate } from "./site_gate.js";
+import { testerEmail } from "./tester_codes.js";
+import { userTestRouter } from "./user_test.js";
 import { db } from "./db.js";
 import {
   chat,
@@ -58,7 +65,13 @@ const app = express();
 const PORT = Number(process.env.API_PORT || 3001);
 
 app.use(cors()); // allow the frontend (localhost:5173) to call this API
+// The developer password and the user test's entrance codes (site_gate.ts), in
+// front of everything else. Without server/site_password.txt it lets all through.
+app.use(siteGate);
 app.use(express.json()); // parse JSON request bodies
+// A user's plan, chat and documents only for that user, logged in (accounts.ts).
+app.use(accounts.ownDataOnly);
+app.use(userTestRouter); // the questionnaire behind "Feedback" (user_test.ts)
 
 // A task as stored in the DB, before we parse the documents JSON.
 type TaskRow = {
@@ -148,27 +161,80 @@ app.post("/api/warmup", async (_req, res) => {
   }
 });
 
-// --- Auth: sign in with email (creates the user on first sign-in) -----------
-// No password yet, by design — we add that in a later step.
+// --- Session: who is using the app (for the gate and the user test) ----------
+// `gate`: the site has a developer password. `tester`: someone in the user test
+// (participant number, group, and the anonymous account they sign in with).
+app.get("/api/session", (req, res) => {
+  const tester = currentTester(req);
+  res.set("Cache-Control", "no-store").json({
+    gate: SITE_GATE,
+    developer: SITE_GATE && isDeveloper(req),
+    tester: tester ? { ...tester, email: testerEmail(tester) } : null,
+    userId: accounts.currentUserId(req), // the student logged in on this device
+  });
+});
+
+// --- Auth: email and password (accounts.ts) -----------------------------------
+// "signup": the first time, the student chooses a password and the account is
+// made. "login": an existing account, with its password. An account from before
+// passwords existed takes the first password it is given. A tester in the user
+// test always signs in with their own anonymous account, without a password.
 app.post("/api/login", (req, res) => {
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
+  const tester = currentTester(req);
+  const email = tester ? testerEmail(tester) : String(req.body?.email ?? "").trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  const mode = req.body?.mode === "login" ? "login" : "signup";
   if (!email || !email.includes("@")) {
     return res.status(400).json({ error: "A valid email is required." });
   }
+  if (!tester && accounts.lockedOut(email)) return res.status(429).json({ error: accounts.LOCK_MESSAGE });
 
-  let user = db.prepare("SELECT id, email FROM users WHERE email = ?").get(email) as
-    | { id: number; email: string }
+  let user = db.prepare("SELECT id, email, password_hash FROM users WHERE email = ?").get(email) as
+    | { id: number; email: string; password_hash: string | null }
     | undefined;
 
+  if (!tester) {
+    if (!user && mode === "login") {
+      return res
+        .status(404)
+        .json({ error: "There's no account for this email yet. Check it, or create a plan instead.", code: "no_account" });
+    }
+    if (!user?.password_hash && password.length < accounts.MIN_PASSWORD) {
+      return res
+        .status(400)
+        .json({ error: `Choose a password of at least ${accounts.MIN_PASSWORD} characters.`, code: "weak_password" });
+    }
+    if (user?.password_hash && !accounts.checkPassword(password, user.password_hash)) {
+      accounts.noteFailure(email);
+      return mode === "signup"
+        ? res.status(409).json({
+            error: "There's already an account for this email. Log in with your password.",
+            code: "account_exists",
+          })
+        : res.status(401).json({ error: "That password isn't right.", code: "wrong_password" });
+    }
+    accounts.clearFailures(email);
+  }
+
   if (!user) {
-    const info = db.prepare("INSERT INTO users (email) VALUES (?)").run(email);
+    const hash = tester ? null : accounts.hashPassword(password);
+    const info = db.prepare("INSERT INTO users (email, password_hash) VALUES (?, ?)").run(email, hash);
     const id = Number(info.lastInsertRowid);
     // create an empty profile row so later reads always find something
     db.prepare("INSERT INTO profiles (user_id, email) VALUES (?, ?)").run(id, email);
-    user = { id, email };
+    user = { id, email, password_hash: hash };
+  } else if (!tester && !user.password_hash) {
+    // An account from before passwords: this is its password from now on.
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(accounts.hashPassword(password), user.id);
   }
 
-  res.json({ user });
+  accounts.logIn(req, res, user.id);
+  res.json({ user: { id: user.id, email: user.email } });
+});
+
+app.post("/api/logout", (_req, res) => {
+  accounts.logOut(res);
+  res.json({ ok: true });
 });
 
 // --- Profile: read ----------------------------------------------------------
@@ -1268,6 +1334,16 @@ app.post("/api/plan/feedback", async (req, res) => {
     res.status(502).json({ error: (err as Error).message });
   }
 });
+
+// --- The built app (npm run build in the project root) -----------------------
+// When dist/ exists the backend serves it, so one port is the whole site (as
+// for the online test) and the gate covers the pages too. In development Vite
+// serves the pages and forwards /api and /__gate here.
+const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist");
+if (fs.existsSync(path.join(DIST, "index.html"))) {
+  app.use(express.static(DIST, { index: false }));
+  app.get(/^\/(?!api\/|__gate).*/, (_req, res) => res.sendFile(path.join(DIST, "index.html")));
+}
 
 // Errors from the body parsers (e.g. an upload that is too large) as JSON.
 app.use(

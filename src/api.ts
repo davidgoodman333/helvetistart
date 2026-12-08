@@ -2,7 +2,28 @@
 // and the local-AI features (plan, chat, completion feedback). The server
 // caches generated plans by their inputs so an unchanged profile loads instantly.
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:3001";
+// The backend's address. Empty: the same address as the app (Vite forwards /api
+// to the backend in development; the backend serves the built app in production).
+const API_BASE = import.meta.env.VITE_API_BASE ?? "";
+
+/**
+ * fetch(), plus the developer password (server/src/site_gate.ts): when the site
+ * is locked, the API answers 401 "site_locked" and the app opens the password page.
+ */
+async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, { credentials: "same-origin", ...init });
+  if (res.status === 401) {
+    const body = (await res.clone().json().catch(() => ({}))) as { code?: string };
+    if (body.code === "site_locked") {
+      window.location.href = `/__gate?next=${encodeURIComponent(window.location.pathname)}`;
+    } else if (body.code === "signed_out") {
+      // The login ran out or was logged out elsewhere: back to the login screen.
+      clearSession();
+      window.location.reload();
+    }
+  }
+  return res;
+}
 
 export type ApiProfile = {
   email: string;
@@ -27,7 +48,7 @@ export type User = { id: number; email: string };
 export async function classifyCitizenship(
   nationality: string,
 ): Promise<Citizenship> {
-  const res = await fetch(`${API_BASE}/api/citizenship/classify`, {
+  const res = await apiFetch(`${API_BASE}/api/citizenship/classify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ nationality }),
@@ -36,16 +57,26 @@ export async function classifyCitizenship(
   return (await res.json()) as Citizenship;
 }
 
-/** Sign in with an email. Creates the user on first sign-in. */
-export async function login(email: string): Promise<User> {
-  const res = await fetch(`${API_BASE}/api/login`, {
+/** A failed login; `code` says why (no_account, account_exists, wrong_password, weak_password). */
+export class LoginError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+/**
+ * "signup": the first time, with the password the student chooses (creates the
+ * account). "login": an existing account. Sets the login cookie.
+ */
+export async function login(email: string, password: string, mode: "signup" | "login"): Promise<User> {
+  const res = await apiFetch(`${API_BASE}/api/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, password, mode }),
   });
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(data.error ?? "Could not sign in. Is the backend running?");
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    throw new LoginError(data.error ?? "Could not sign in. Is the backend running?", data.code);
   }
   const data = (await res.json()) as { user: User };
   return data.user;
@@ -53,7 +84,7 @@ export async function login(email: string): Promise<User> {
 
 /** Load a saved profile, or null if the user has not filled one in yet. */
 export async function getProfile(userId: number): Promise<ApiProfile | null> {
-  const res = await fetch(`${API_BASE}/api/profile/${userId}`);
+  const res = await apiFetch(`${API_BASE}/api/profile/${userId}`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("Could not load your saved details.");
   const data = (await res.json()) as { profile: ApiProfile };
@@ -66,7 +97,7 @@ export type Citizenship = { group: string; country: string | null };
 export async function getProfileDetails(
   userId: number,
 ): Promise<{ profile: ApiProfile; citizenship: Citizenship } | null> {
-  const res = await fetch(`${API_BASE}/api/profile/${userId}`);
+  const res = await apiFetch(`${API_BASE}/api/profile/${userId}`);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("Could not load your saved details.");
   return (await res.json()) as { profile: ApiProfile; citizenship: Citizenship };
@@ -74,7 +105,7 @@ export async function getProfileDetails(
 
 /** Create or update the saved profile. */
 export async function saveProfile(userId: number, profile: ApiProfile): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/profile/${userId}`, {
+  const res = await apiFetch(`${API_BASE}/api/profile/${userId}`, {
     // A save takes a fraction of a second; after 10 s something is wrong.
     signal: AbortSignal.timeout(10_000),
     method: "PUT",
@@ -82,6 +113,45 @@ export async function saveProfile(userId: number, profile: ApiProfile): Promise<
     body: JSON.stringify(profile),
   });
   if (!res.ok) throw new Error("Could not save your details.");
+}
+
+// --- Site session: the developer password and the user test ------------------
+
+/** Someone in the user test: participant number, group (W, E, N) and the anonymous account they use. */
+export type Tester = { id: string; group: "W" | "E" | "N"; email: string };
+/** userId: the student logged in on this device (null: nobody; undefined: unknown, the backend didn't answer). */
+export type SiteSession = { gate: boolean; developer: boolean; tester: Tester | null; userId?: number | null };
+
+export const TESTER_GROUPS: Record<Tester["group"], string> = { W: "EU West", E: "EU East", N: "Non-EU" };
+
+/** Whether the site has a developer password, and whether this device is in the user test. */
+export async function getSiteSession(): Promise<SiteSession> {
+  try {
+    const res = await apiFetch(`${API_BASE}/api/session`);
+    if (!res.ok) throw new Error();
+    return (await res.json()) as SiteSession;
+  } catch {
+    return { gate: false, developer: false, tester: null };
+  }
+}
+
+/** The questionnaire behind "Feedback" (src/Feedback.tsx), scored by server/src/user_test.ts. */
+export type FeedbackAnswers = {
+  likert: Record<string, number>;
+  choices: Record<string, string>;
+  open: Record<string, string>;
+};
+
+export async function sendFeedback(answers: FeedbackAnswers): Promise<void> {
+  const res = await apiFetch(`${API_BASE}/api/tester/responses`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(answers),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? "Couldn't send your answers. Please try again.");
+  }
 }
 
 // --- Session: remember the signed-in user so the login can be reused ---------
@@ -103,6 +173,12 @@ export function saveSession(user: User): void {
   } catch {
     // ignore storage errors (e.g. private browsing)
   }
+}
+
+/** Log out on this device: the login cookie and the saved session. */
+export async function logout(): Promise<void> {
+  clearSession();
+  await fetch(`${API_BASE}/api/logout`, { method: "POST", credentials: "same-origin" }).catch(() => undefined);
 }
 
 export function clearSession(): void {
@@ -159,7 +235,7 @@ export type Plan = {
 /** Is the server up, and does the local AI model answer? null: the server can't be reached. */
 export async function getHealth(): Promise<{ ok: boolean; ai: boolean } | null> {
   try {
-    const res = await fetch(`${API_BASE}/api/health`, { signal: AbortSignal.timeout(5000) });
+    const res = await apiFetch(`${API_BASE}/api/health`, { signal: AbortSignal.timeout(5000) });
     return res.ok ? ((await res.json()) as { ok: boolean; ai: boolean }) : null;
   } catch {
     return null;
@@ -168,14 +244,14 @@ export async function getHealth(): Promise<{ ok: boolean; ai: boolean } | null> 
 
 /** The plan steps (by id) this student has marked complete. */
 export async function getDoneSteps(userId: number): Promise<string[]> {
-  const res = await fetch(`${API_BASE}/api/steps-done/${userId}`);
+  const res = await apiFetch(`${API_BASE}/api/steps-done/${userId}`);
   if (!res.ok) throw new Error("Could not load your progress.");
   return ((await res.json()) as { done?: string[] }).done ?? [];
 }
 
 /** Save which plan steps are complete (the whole set). */
 export async function saveDoneSteps(userId: number, done: string[]): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/steps-done/${userId}`, {
+  const res = await apiFetch(`${API_BASE}/api/steps-done/${userId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ done }),
@@ -185,7 +261,7 @@ export async function saveDoneSteps(userId: number, done: string[]): Promise<voi
 
 /** Have the server load the local models now, so the plan isn't also waiting on that. */
 export function warmUpModels(): void {
-  fetch(`${API_BASE}/api/warmup`, { method: "POST" }).catch(() => {
+  apiFetch(`${API_BASE}/api/warmup`, { method: "POST" }).catch(() => {
     // backend not running — the plan request will report it
   });
 }
@@ -196,7 +272,7 @@ export function warmUpModels(): void {
  * names the answers the student has actually given (the rest are defaults).
  */
 export function preparePlan(profile: Partial<ApiProfile>, answered: (keyof ApiProfile)[]): void {
-  fetch(`${API_BASE}/api/plan/prepare`, {
+  apiFetch(`${API_BASE}/api/plan/prepare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ profile, answered }),
@@ -223,7 +299,7 @@ export async function generatePlan(
   /** Aborting it stops waiting for the plan (the app's time limits). */
   signal?: AbortSignal,
 ): Promise<Plan> {
-  const res = await fetch(`${API_BASE}/api/plan/stream`, {
+  const res = await apiFetch(`${API_BASE}/api/plan/stream`, {
     signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -299,7 +375,7 @@ export async function askAssistant(
   /** Titles of the plan steps the student has marked complete. */
   completedSteps: string[] = [],
 ): Promise<{ answer: string; sources: AssistantSource[] }> {
-  const res = await fetch(`${API_BASE}/api/assistant`, {
+  const res = await apiFetch(`${API_BASE}/api/assistant`, {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
@@ -323,14 +399,14 @@ export async function askAssistant(
 
 /** How complete the knowledge base is, and when its sources were last checked. */
 export async function getKbStatus(): Promise<{ ready: boolean; lastChecked: string | null }> {
-  const res = await fetch(`${API_BASE}/api/kb/status`);
+  const res = await apiFetch(`${API_BASE}/api/kb/status`);
   if (!res.ok) throw new Error("Could not load the source status.");
   return (await res.json()) as { ready: boolean; lastChecked: string | null };
 }
 
 /** The saved conversation with the assistant, oldest first. */
 export async function getChatHistory(userId: number): Promise<ChatMessage[]> {
-  const res = await fetch(`${API_BASE}/api/chat/${userId}`);
+  const res = await apiFetch(`${API_BASE}/api/chat/${userId}`);
   if (!res.ok) throw new Error("Could not load your conversation.");
   const data = (await res.json()) as { messages?: ChatMessage[] };
   return data.messages ?? [];
@@ -338,7 +414,7 @@ export async function getChatHistory(userId: number): Promise<ChatMessage[]> {
 
 /** Forget the conversation with the assistant. */
 export async function clearChatHistory(userId: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/chat/${userId}`, { method: "DELETE" });
+  const res = await apiFetch(`${API_BASE}/api/chat/${userId}`, { method: "DELETE" });
   if (!res.ok) throw new Error("Could not clear your conversation.");
 }
 
@@ -348,7 +424,7 @@ export async function getStopFeedback(
   completedTitle: string,
   remaining: string[],
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/plan/feedback`, {
+  const res = await apiFetch(`${API_BASE}/api/plan/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ profile, completedTitle, remaining }),
@@ -420,7 +496,7 @@ async function prepareImage(file: File): Promise<File> {
 
 /** The student's uploaded documents, newest first. */
 export async function listDocuments(userId: number): Promise<UploadedDocument[]> {
-  const res = await fetch(`${API_BASE}/api/documents/${userId}`);
+  const res = await apiFetch(`${API_BASE}/api/documents/${userId}`);
   if (!res.ok) throw new Error("Could not load your documents.");
   const data = (await res.json()) as { documents?: UploadedDocument[] };
   return data.documents ?? [];
@@ -440,7 +516,7 @@ export async function uploadDocument(
   if (file.size > MAX_DOCUMENT_MB * 1024 * 1024) {
     throw new Error(`${file.name} is too large. The limit is ${MAX_DOCUMENT_MB} MB.`);
   }
-  const res = await fetch(`${API_BASE}/api/documents/${userId}`, {
+  const res = await apiFetch(`${API_BASE}/api/documents/${userId}`, {
     method: "POST",
     headers: {
       "Content-Type": file.type || "application/octet-stream",
@@ -484,7 +560,7 @@ export async function waitForDocuments(
 
 /** Keep a document shared in the chat in the Documents section. */
 export async function saveDocument(userId: number, documentId: number): Promise<UploadedDocument> {
-  const res = await fetch(`${API_BASE}/api/documents/${userId}/${documentId}/save`, { method: "POST" });
+  const res = await apiFetch(`${API_BASE}/api/documents/${userId}/${documentId}/save`, { method: "POST" });
   const data = (await res.json().catch(() => ({}))) as { document?: UploadedDocument; error?: string };
   if (!res.ok || !data.document) throw new Error(data.error ?? "Could not save the document.");
   return data.document;
@@ -492,6 +568,6 @@ export async function saveDocument(userId: number, documentId: number): Promise<
 
 /** Delete an uploaded document and everything read from it. */
 export async function deleteDocument(userId: number, documentId: number): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/documents/${userId}/${documentId}`, { method: "DELETE" });
+  const res = await apiFetch(`${API_BASE}/api/documents/${userId}/${documentId}`, { method: "DELETE" });
   if (!res.ok && res.status !== 404) throw new Error("Could not delete the document.");
 }

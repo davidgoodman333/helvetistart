@@ -3080,3 +3080,506 @@ label + .fixed-field {
 .resume-screen .loading-status {
   margin: 0;
 }
+
+/* --- User test: the Feedback button and questionnaire (src/Feedback.tsx) --- */
+
+/* Sidebar icon for "Feedback": a small outlined speech bubble. */
+.nav-icon.nav-feedback::before {
+  border: 2px solid currentColor;
+  content: "";
+  height: 10px;
+  width: 13px;
+}
+
+.nav-icon.nav-feedback {
+  position: relative;
+}
+
+.nav-icon.nav-feedback::after {
+  border-left: 2px solid currentColor;
+  border-top: 2px solid currentColor;
+  bottom: 1px;
+  content: "";
+  height: 4px;
+  left: 3px;
+  position: absolute;
+  transform: skewY(-35deg);
+  width: 0;
+}
+
+.feedback-drawer {
+  padding-bottom: 0;
+}
+
+.feedback-body {
+  flex: 1 1 auto;
+  margin-top: 8px;
+  overflow-y: auto;
+  padding-bottom: 20px;
+  padding-right: 4px;
+}
+
+.feedback-section {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 14px;
+}
+
+.feedback-section h3 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  margin: 0 0 4px;
+}
+
+.likert {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 12px 0 14px;
+}
+
+.likert + .likert {
+  border-top: 1px solid var(--warm);
+}
+
+.likert legend {
+  float: left;
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+  padding: 0;
+  width: 100%;
+}
+
+.likert-scale,
+.choice-scale {
+  clear: both;
+  display: grid;
+  gap: 6px;
+}
+
+.likert-scale {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.likert-option {
+  align-items: center;
+  background: white;
+  border: 1px solid var(--line);
+  cursor: pointer;
+  display: flex;
+  font: 700 12px "Space Mono", monospace;
+  height: 38px;
+  justify-content: center;
+  position: relative;
+}
+
+.choice-scale .likert-option {
+  font: 600 11px "DM Sans", sans-serif;
+  padding: 0 4px;
+  text-align: center;
+}
+
+.likert-option input {
+  cursor: pointer;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  position: absolute;
+}
+
+.likert-option:hover {
+  border-color: var(--ink);
+}
+
+.likert-option.chosen {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: white;
+}
+
+.likert-option:has(input:focus-visible) {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+.likert-ends {
+  color: var(--muted);
+  display: flex;
+  font: 10px "Space Mono", monospace;
+  justify-content: space-between;
+  margin-top: 5px;
+  text-transform: uppercase;
+}
+
+.feedback-open {
+  display: block;
+  font: 400 13px "DM Sans", sans-serif;
+  letter-spacing: normal;
+  margin-top: 14px;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.feedback-open textarea {
+  background: white;
+  border: 1px solid var(--line);
+  display: block;
+  font: 13px "DM Sans", sans-serif;
+  margin-top: 6px;
+  padding: 10px 12px;
+  resize: vertical;
+  width: 100%;
+}
+
+.feedback-open textarea:focus {
+  outline: 2px solid var(--red);
+  outline-offset: 1px;
+}
+
+.feedback-foot {
+  align-items: center;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 0 18px;
+}
+
+.feedback-foot span {
+  color: var(--muted);
+  font: 11px "Space Mono", monospace;
+}
+
+.feedback-foot .primary-button,
+.feedback-body .primary-button {
+  height: 44px;
+  margin: 0;
+  padding: 0 18px;
+  width: auto;
+}
+
+.feedback-thanks {
+  font-size: 15px;
+  line-height: 1.6;
+  margin: 18px 0 20px;
+}
+
+/* "User test · session T03" and "End test session" / "Lock site" */
+.site-session {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+}
+
+.site-session strong {
+  display: block;
+  font: 11px "Space Mono", monospace;
+  margin-bottom: 8px;
+}
+
+.site-session a {
+  color: var(--red-dark);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.form-content > p.tester-welcome {
+  background: var(--warm);
+  border-left: 3px solid var(--red);
+  color: var(--ink);
+  padding: 12px 14px;
+}
+
+@media (pointer: coarse) {
+  .likert-option {
+    height: 44px;
+  }
+}
+
+/* Read by screen readers, not shown. */
+.sr-only {
+  border: 0;
+  clip: rect(0 0 0 0);
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+/* The questionnaire's statements and options are not form labels: undo the
+   app-wide label style (uppercase monospace, and a gap between labels). */
+.likert legend {
+  color: var(--ink);
+  font: 400 13px "DM Sans", sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.likert-option,
+.likert-option + .likert-option {
+  letter-spacing: normal;
+  margin-top: 0;
+  text-transform: none;
+}
+
+.feedback-open + .feedback-open {
+  margin-top: 14px;
+}
+
+/* "Already have a plan? Log in" under the first screen's button. */
+.form-content > p.login-switch {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 18px 0 0;
+  text-align: center;
+}
+
+.login-switch button {
+  background: none;
+  border: 0;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.login-switch button:hover {
+  color: var(--red);
+}
+
+.form-content > p.login-notice {
+  background: var(--warm);
+  border-left: 3px solid var(--red);
+  color: var(--ink);
+  font-size: 13px;
+  padding: 10px 14px;
+}
+
+/* The × in drawers and dialogs (src/CloseButton.tsx), in place of the "Close" link. */
+.modal-close.close-button,
+.drawer-heading .close-button {
+  align-items: center;
+  border-radius: 50%;
+  color: var(--ink);
+  display: inline-flex;
+  height: 38px;
+  justify-content: center;
+  padding: 0;
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+  width: 38px;
+}
+
+.drawer-heading .close-button {
+  right: -8px;
+  top: -6px;
+}
+
+.close-button:hover {
+  background: var(--warm);
+  color: var(--red);
+}
+
+.close-button:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+/* "Log out", at the end of "My profile". */
+.logout-button {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 8px;
+  padding: 0;
+}
+
+.logout-button:hover {
+  color: var(--red);
+}
+
+.logout-button {
+  align-self: flex-start;
+  border-top: 1px solid var(--line);
+  margin-top: 26px;
+  padding-top: 18px;
+  width: 100%;
+}
+
+/* --- Motion -----------------------------------------------------------------
+   Short, soft transitions so panels and states ease in and out instead of
+   switching on and off. One duration and one curve for everything. Closing
+   panels stay for EXIT_MS (src/Presence.tsx) while they fade. */
+:root {
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion: 0.22s;
+}
+
+/* The menu drops down over an open drawer, so the header sits above drawers (40), below dialogs (50). */
+.app-header.compact {
+  z-index: 45;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+
+@keyframes drawer-out {
+  to {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes drop-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+.presence > .assistant-drawer {
+  animation: drawer-in var(--motion) var(--ease) both;
+}
+
+.presence.leaving > .assistant-drawer {
+  animation: drawer-out 0.18s ease-in both;
+}
+
+.presence > .menu-backdrop,
+.presence > .modal-backdrop {
+  animation: fade-in var(--motion) ease both;
+}
+
+.presence.leaving > .menu-backdrop,
+.presence.leaving > .modal-backdrop {
+  animation: fade-out 0.18s ease-in both;
+}
+
+.presence > .app-menu {
+  animation: drop-in var(--motion) var(--ease) both;
+}
+
+.presence.leaving > .app-menu {
+  animation: drop-out 0.18s ease-in both;
+}
+
+.presence > .modal-backdrop > .modal {
+  animation: pop-in var(--motion) var(--ease) both;
+}
+
+/* A closing panel can't be clicked any more. */
+.presence.leaving {
+  pointer-events: none;
+}
+
+/* The burger's three lines turn into an ×. */
+.burger-icon path {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--motion) var(--ease), opacity 0.15s ease;
+}
+
+.burger-icon.open .burger-top {
+  transform: translateY(5px) rotate(45deg);
+}
+
+.burger-icon.open .burger-middle {
+  opacity: 0;
+}
+
+.burger-icon.open .burger-bottom {
+  transform: translateY(-5px) rotate(-45deg);
+}
+
+/* Hover and selection ease instead of jumping. */
+.nav-item,
+.profile-button,
+.burger-button,
+.login-switch button,
+.logout-button,
+.chat-clear {
+  transition:
+    background var(--motion) ease,
+    color var(--motion) ease,
+    border-color var(--motion) ease;
+}
+
+/* A new screen (onboarding to the plan, back after logging out) fades in. */
+.dashboard-shell,
+.onboarding-shell {
+  animation: fade-in 0.3s ease both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .presence > *,
+  .presence > .modal-backdrop > .modal,
+  .dashboard-shell,
+  .onboarding-shell {
+    animation: none !important;
+  }
+
+  .burger-icon path {
+    transition: none;
+  }
+}
+
+/* Switching between "In Switzerland", "At BFH" and "All steps". */
+.train-route {
+  animation: fade-in var(--motion) ease both;
+}
+
+.section-tab {
+  transition:
+    background var(--motion) ease,
+    color var(--motion) ease,
+    border-color var(--motion) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .train-route {
+    animation: none;
+  }
+}

@@ -9,7 +9,8 @@
     "start": "tsx src/index.ts",
     "bench": "tsx scripts/plan-bench.ts",
     "eval:retrieval": "tsx scripts/retrieval-eval.ts",
-    "facts": "tsx scripts/facts-review.ts"
+    "facts": "tsx scripts/facts-review.ts",
+    "usertest": "tsx src/user_test.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.1.0",

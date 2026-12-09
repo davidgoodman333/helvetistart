@@ -30,21 +30,22 @@ build_in_staging() {
     git -C "$LIVE_DIR" worktree prune
     git -C "$LIVE_DIR" worktree add --detach "$STAGING_DIR" "$target" >>"$log" 2>&1 || return 1
   fi
-  (
-    set -e
-    cd "$STAGING_DIR"
-    git checkout --quiet --detach --force "$target"
-    echo "== build $(git log -1 --format='%h %s') at $(stamp)"
-    ensure_deps "$STAGING_DIR"
-    ensure_deps "$STAGING_DIR/server"
-    PATH="$NODE_DIR:$PATH" npm run build
-    echo "== type-check the backend"
-    PATH="$NODE_DIR:$PATH" npx tsc --noEmit -p server
-    echo "== passed"
-  ) >>"$log" 2>&1 || {
+  # Every step joined with &&: bash ignores set -e inside a tested subshell.
+  if ! (
+    cd "$STAGING_DIR" &&
+      git checkout --quiet --detach --force "$target" &&
+      echo "== build $(git log -1 --format='%h %s') at $(stamp)" &&
+      ensure_deps "$STAGING_DIR" &&
+      ensure_deps "$STAGING_DIR/server" &&
+      PATH="$NODE_DIR:$PATH" npm run build &&
+      echo "== type-check the backend" &&
+      PATH="$NODE_DIR:$PATH" npx tsc --noEmit -p server &&
+      echo "== passed"
+  ) >>"$log" 2>&1; then
+    echo "== FAILED" >>"$log"
     tail -15 "$log"
     return 1
-  }
+  fi
   echo "$target" >"$STATE_DIR/staged-ok"
 }
 
@@ -112,22 +113,23 @@ switch_to() {
     return 0
   fi
   stop_backend
-  if ensure_deps "$LIVE_DIR" && ensure_deps "$SERVER_DIR"; then
-    rsync -a --delete "$STAGING_DIR/dist/" "$LIVE_DIR/dist/"
-    if start_backend && backend_healthy; then
-      rm -f "$STATE_DIR/skip-commit"
-      result "deployed $(git -C "$LIVE_DIR" log -1 --format='%h %s') (was $(short "$current"))"
-      after_switch "$current" "$target"
-      return 0
-    fi
+  # From here on nothing may abort the script with the backend stopped: every
+  # step is tested, and any failure goes to the rollback below.
+  if ensure_deps "$LIVE_DIR" && ensure_deps "$SERVER_DIR" &&
+    rsync -a --delete "$STAGING_DIR/dist/" "$LIVE_DIR/dist/" &&
+    start_backend && backend_healthy; then
+    rm -f "$STATE_DIR/skip-commit"
+    result "deployed $(git -C "$LIVE_DIR" log -1 --format='%h %s') (was $(short "$current"))"
+    after_switch "$current" "$target" || true
+    return 0
   fi
   # Roll back to the version that was running.
   say "$(stamp) $(short "$target") isn't healthy: rolling back to $(short "$current")"
-  stop_backend
-  git -C "$LIVE_DIR" checkout --quiet --detach --force "$current"
+  stop_backend || true
+  git -C "$LIVE_DIR" checkout --quiet --detach --force "$current" || true
   ensure_deps "$LIVE_DIR" || true
   ensure_deps "$SERVER_DIR" || true
-  rsync -a --delete "$STATE_DIR/dist.previous/" "$LIVE_DIR/dist/"
+  rsync -a --delete "$STATE_DIR/dist.previous/" "$LIVE_DIR/dist/" || true
   start_backend || true
   echo "$target" >"$STATE_DIR/skip-commit"
   result "$(short "$target") failed its health check: rolled back to $(short "$current"); skipping it until a newer commit"
@@ -160,6 +162,12 @@ once() {
   target="$(git -C "$LIVE_DIR" rev-parse "refs/remotes/$LIVE_REMOTE/$LIVE_BRANCH")"
   current="$(git -C "$LIVE_DIR" rev-parse HEAD)"
   if [ "$target" = "$current" ]; then
+    # A switch that died halfway could leave the backend stopped (live:stop
+    # stops the updater first, so this never undoes a deliberate stop).
+    if ! alive backend >/dev/null && ! backend_answers; then
+      say "$(stamp) the backend wasn't running: starting it"
+      start_backend || true
+    fi
     result "up to date at $(git -C "$LIVE_DIR" log -1 --format='%h %s')"
     return 0
   fi

@@ -300,7 +300,10 @@ backup_db() {
     return 0
   }
   dest="$BACKUP_DIR/app-$(date '+%Y%m%d-%H%M%S')-$label.db"
-  sqlite3 "$DB_FILE" ".backup '$dest'"
+  if ! sqlite3 "$DB_FILE" ".backup '$dest'"; then
+    warn "The backup to $dest failed."
+    return 1
+  fi
   sqlite3 "$dest" 'PRAGMA journal_mode = DELETE;' >/dev/null # one self-contained file
   rm -f "$dest-shm" "$dest-wal"                                # (closed, so these are empty leftovers)
   chmod 600 "$dest"

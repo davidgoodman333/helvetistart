@@ -13,7 +13,7 @@ main() {
   say "== HelvetiStart live status ($(stamp))"
 
   url="$(public_url)"
-  if ts funnel status 2>/dev/null | grep -q 'Funnel on'; then funnel="ON (public)"; else funnel="off (not public)"; fi
+  if funnel_is_on; then funnel="ON (public)"; else funnel="off (not public)"; fi
   row "Public URL" "${url:-unknown}   Funnel: $funnel"
 
   row "Deployed" "$(git -C "$LIVE_DIR" log -1 --format='%h %s (%cr)')"

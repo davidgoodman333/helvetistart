@@ -1,8 +1,9 @@
 # Settings for the live copy on a laptop (deploy/README.md).
 #
 # Environment variables of the same name win. To change a setting on one
-# machine only, put it in deploy/config.local.sh (git-ignored), which is read
-# after this file.
+# machine only, put it in deploy/config.local.sh (git-ignored), e.g.
+#   : "${LIVE_BRANCH:=some-branch}"
+# It is read before this file, which then fills in whatever is still unset.
 
 : "${LIVE_DIR:=$HOME/helvetistart-live}"          # the live clone that serves the site
 : "${STAGING_DIR:=$HOME/helvetistart-staging}"    # where the updater builds a new commit first
@@ -35,4 +36,4 @@ BACKEND_SETTINGS=(
   SOURCE_REFRESH_HOURS=0   # no automatic refresh: npm run live:refresh by hand
   PLAN_PREWARM=true
 )
-EXTRA_BACKEND_SETTINGS=()  # for config.local.sh
+# config.local.sh may add EXTRA_BACKEND_SETTINGS=(NAME=value ...).

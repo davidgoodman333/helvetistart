@@ -4,12 +4,13 @@
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=config.sh
-source "$DEPLOY_DIR/config.sh"
+# This machine's settings first, then the defaults for whatever they leave unset.
 if [ -f "$DEPLOY_DIR/config.local.sh" ]; then
   # shellcheck disable=SC1091
   source "$DEPLOY_DIR/config.local.sh"
 fi
+# shellcheck source=config.sh
+source "$DEPLOY_DIR/config.sh"
 
 : "${LIVE_RUN_DIR:=$LIVE_DIR/deploy}"
 LOG_DIR="$LIVE_RUN_DIR/logs"
@@ -241,10 +242,22 @@ tailscale_state() {
     echo unknown
 }
 
+# (Output is captured before matching: with pipefail, "cmd | grep -q" can fail
+# when grep stops reading early.)
+
 # NordVPN connected? (its VPN service, or a NordLynx/OpenVPN-style tunnel address)
 nordvpn_connected() {
-  scutil --nc list 2>/dev/null | grep -i nord | grep -q '(Connected)' && return 0
-  ifconfig 2>/dev/null | awk '/^[a-z]/{i=$1} /inet /{print i, $2}' | grep '^utun' | grep -Eq ' 10\.(5|7|8)\.'
+  local services tunnels
+  services="$(scutil --nc list 2>/dev/null || true)"
+  printf '%s\n' "$services" | grep -i nord | grep '(Connected)' >/dev/null && return 0
+  tunnels="$(ifconfig 2>/dev/null | awk '/^[a-z]/{i=$1} /inet /{print i, $2}' || true)"
+  printf '%s\n' "$tunnels" | grep '^utun' | grep -E ' 10\.(5|7|8)\.' >/dev/null
+}
+
+funnel_is_on() {
+  local out
+  out="$(ts funnel status 2>&1 || true)"
+  case "$out" in *"Funnel on"*) return 0 ;; *) return 1 ;; esac
 }
 
 check_network() {

@@ -9,11 +9,13 @@ main() {
   ensure_dirs
   say "== HelvetiStart live: stop ($(stamp))"
 
-  if ts funnel status 2>/dev/null | grep -q 'Funnel on'; then
+  if funnel_is_on; then
     ts funnel --https=443 off >/dev/null 2>&1 || ts funnel reset
-    say "Funnel off: the site is no longer public."
+  fi
+  if funnel_is_on; then
+    warn "The Funnel is STILL ON. Turn it off by hand: $TAILSCALE_BIN funnel reset"
   else
-    say "Funnel was off."
+    say "Funnel off: the site is not public."
   fi
 
   local pid

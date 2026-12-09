@@ -18,11 +18,15 @@ main() {
     say "Funnel off: the site is not public."
   fi
 
-  local pid
+  local pid children=""
   if pid="$(alive updater)"; then
-    pkill -TERM -P "$pid" 2>/dev/null || true # a check that is running right now
+    children="$(pgrep -P "$pid" | tr '\n' ' ' || true)" # its sleep, or a check running right now
   fi
   stop_pid updater 5
+  if [ -n "$children" ]; then
+    # shellcheck disable=SC2086
+    kill -TERM $children 2>/dev/null || true
+  fi
   rm -rf "$STATE_DIR/updater.lock"
 
   stop_backend

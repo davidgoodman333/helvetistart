@@ -43,7 +43,7 @@ All four are git-ignored. Never commit `server/site_password.txt`, `server/teste
 
 - **NordVPN**: it can stop the Funnel from reaching the laptop. `live:status` warns when it looks connected; disconnect it in the NordVPN app.
 - **Sleep, lid closed**: `caffeinate` keeps the Mac awake only while plugged in and with the lid open. If it slept, the site was down; `npm run live:status`, and `npm run live:start` again if anything stopped.
-- **Funnel URL doesn't open**: `npm run live:status` (Funnel ON? Tailscale Running?). The very first time, Tailscale prints an approval link: open it as the tailnet owner. A brand-new URL can take a minute to appear in DNS.
+- **Funnel URL doesn't open**: `npm run live:status` (Funnel ON? Tailscale Running?). Right after `live:start` the URL can take about 15 seconds to answer. The very first time, Tailscale prints an approval link: open it as the tailnet owner. A brand-new URL can take a minute to appear in DNS.
 - **Ollama memory / slow laptop**: `live:status` shows the loaded models and free memory. Ollama runs with one request at a time and at most two models. `npm run live:stop` and `live:start` reload everything.
 - **"Too many wrong passwords"**: five wrong tries from one internet address lock that address for 15 minutes. Testers on the same Wi-Fi share one address. `npm run live:restart` clears the lock (a few seconds of downtime).
 - **The updater skipped a commit**: `live:status` shows "build … FAILED" or "failed its health check" and the log file to read. The live site keeps the last good version; the next commit on `main` is tried automatically.

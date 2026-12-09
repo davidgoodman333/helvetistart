@@ -288,6 +288,8 @@ backup_db() {
   }
   dest="$BACKUP_DIR/app-$(date '+%Y%m%d-%H%M%S')-$label.db"
   sqlite3 "$DB_FILE" ".backup '$dest'"
+  sqlite3 "$dest" 'PRAGMA journal_mode = DELETE;' >/dev/null # one self-contained file
+  rm -f "$dest-shm" "$dest-wal"                                # (closed, so these are empty leftovers)
   chmod 600 "$dest"
   if [ "$(sqlite3 "$dest" 'PRAGMA integrity_check;')" != "ok" ]; then
     warn "The backup $dest failed its integrity check."

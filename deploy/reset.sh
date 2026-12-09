@@ -72,7 +72,7 @@ main() {
     $results_sql
     COMMIT;
     PRAGMA wal_checkpoint(TRUNCATE);
-    VACUUM;"
+    VACUUM;" >/dev/null
   say "Deleted. Now: $(count users) users, $(count testers) testers, $(count test_responses) answers;" \
     "kept $(count kb_chunks) knowledge chunks, $(count kb_facts) key facts, $(count plan_step_cache) stored plan steps."
   if [ -n "$was_running" ]; then start_backend; fi

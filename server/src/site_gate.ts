@@ -41,8 +41,8 @@ const DAYS = Number(process.env.HELVETISTART_GATE_DAYS ?? 7);
 const COOKIE = "helvetistart_gate";
 export const LOGIN_PATH = "/__gate";
 export const LOGOUT_PATH = "/__gate/logout";
-const MAX_FAILURES = 5;
-const LOCK_MINUTES = 15;
+const MAX_FAILURES = 10; // a tester who mistypes is never stuck for long (user test, Dec 2026)
+const LOCK_MINUTES = 1;
 
 const KEY = crypto.createHash("sha256").update(`helvetistart-site-gate:${PASSWORD}`).digest();
 const TESTER_KEY = crypto.createHash("sha256").update(`helvetistart-tester:${PASSWORD}`).digest();
@@ -223,7 +223,7 @@ export async function siteGate(req: Request, res: Response, next: NextFunction) 
     const form = await readForm(req);
     const target = safeNext(form.get("next"));
     const who = client(req);
-    if (locked(who)) return page(res, target, `Too many wrong passwords. Try again in ${LOCK_MINUTES} minutes.`, 429);
+    if (locked(who)) return page(res, target, `Too many wrong tries. Please wait a minute and try again.`, 429);
     const password = form.get("password") ?? "";
     let group: testerCodes.Group | null = null;
     if (!same(password, PASSWORD)) {

@@ -6,7 +6,7 @@ The same setup as Flatty: a developer password in front of the site, one entranc
 
 Put one password for the whole team in `server/site_password.txt` on the machine that runs the backend (git ignores it: never commit it). `HELVETISTART_SITE_PASSWORD` overrides the file. Without either there is no gate and everything works as before.
 
-With a password, the API answers `401 site_locked` until someone enters it, and the app opens the password page at `/__gate`. The right password sets a cookie for 7 days (`HELVETISTART_GATE_DAYS`). "Lock site" (in the sidebar and the menu) forgets it on that device. Changing the password logs everyone out. Five wrong tries from one address lock it for 15 minutes.
+With a password, the API answers `401 site_locked` until someone enters it, and the app opens the password page at `/__gate`. The right password sets a cookie for 7 days (`HELVETISTART_GATE_DAYS`). "Lock site" (in the sidebar and the menu) forgets it on that device. Changing the password logs everyone out. Ten wrong tries from one address within a minute make it wait a minute (each wrong try also takes a second).
 
 In development Vite forwards `/api` and `/__gate` to the backend, so the app and the API share one address. When `dist/` exists (`npm run build` in the project root), the backend serves the app itself, and the gate covers the pages too.
 

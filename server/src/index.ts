@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { currentTester, ENABLED as SITE_GATE, isDeveloper, siteGate } from "./site_gate.js";
 import { testerEmail } from "./tester_codes.js";
 import { userTestRouter } from "./user_test.js";
+import { noteRequest, startLiveStatus } from "./live_status.js";
 import { db } from "./db.js";
 import {
   chat,
@@ -64,10 +65,15 @@ import {
 const app = express();
 const PORT = Number(process.env.API_PORT || 3001);
 
-app.use(cors()); // allow the frontend (localhost:5173) to call this API
+// The app and the API share one address (the backend serves dist/, and in
+// development Vite forwards /api and /__gate), so no other site may call the API.
+// CORS_ORIGINS (comma-separated) allows a frontend hosted at another address.
+const CORS_ORIGINS = (process.env.CORS_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+if (CORS_ORIGINS.length) app.use(cors({ origin: CORS_ORIGINS }));
 // The developer password and the user test's entrance codes (site_gate.ts), in
 // front of everything else. Without server/site_password.txt it lets all through.
 app.use(siteGate);
+app.use(noteRequest); // when someone last used the app, for deploy/ (live_status.ts)
 app.use(express.json()); // parse JSON request bodies
 // A user's plan, chat and documents only for that user, logged in (accounts.ts).
 app.use(accounts.ownDataOnly);
@@ -1364,4 +1370,6 @@ app.listen(PORT, () => {
   // Keep the sources current: once they are over a day old, refresh them the
   // next time the app has been unused for 10 minutes (checked every 15).
   setInterval(() => void refreshIfStale(), 15 * 60 * 1000).unref();
+  // For the live copy's updater (deploy/): idle time, and whether a refresh is running.
+  startLiveStatus(() => ({ refreshing: refreshing !== null }));
 });

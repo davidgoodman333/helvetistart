@@ -1,0 +1,38 @@
+# Settings for the live copy on a laptop (deploy/README.md).
+#
+# Environment variables of the same name win. To change a setting on one
+# machine only, put it in deploy/config.local.sh (git-ignored), which is read
+# after this file.
+
+: "${LIVE_DIR:=$HOME/helvetistart-live}"          # the live clone that serves the site
+: "${STAGING_DIR:=$HOME/helvetistart-staging}"    # where the updater builds a new commit first
+: "${LIVE_REMOTE:=origin}"                         # the updater follows LIVE_REMOTE/LIVE_BRANCH
+: "${LIVE_BRANCH:=main}"
+: "${NODE_BIN:=/opt/homebrew/opt/node@22/bin/node}"   # Node 22 (better-sqlite3 needs it)
+: "${OLLAMA_BIN:=/opt/homebrew/opt/ollama/bin/ollama}"
+: "${TAILSCALE_BIN:=/Applications/Tailscale.app/Contents/MacOS/Tailscale}"
+: "${API_PORT:=3001}"
+: "${OLLAMA_ADDR:=127.0.0.1:11434}"
+: "${UPDATE_EVERY_SECONDS:=120}"           # how often the updater looks for a new commit
+: "${IDLE_BEFORE_RESTART_SECONDS:=300}"    # a new version goes live only after this long without use
+: "${IDLE_GIVE_UP_SECONDS:=1800}"          # ... and the updater stops waiting after this long (retries later)
+# LIVE_RUN_DIR (logs/, backups/, state/, exports/) defaults to $LIVE_DIR/deploy.
+
+# How Ollama is started (decided for an 18 GB Mac): one conversation at a
+# time, at most two models in memory, flash attention, local only. No KV-cache
+# quantisation: it is untested with our prompts.
+OLLAMA_SETTINGS=(
+  OLLAMA_NUM_PARALLEL=1
+  OLLAMA_MAX_LOADED_MODELS=2
+  OLLAMA_FLASH_ATTENTION=1
+  "OLLAMA_HOST=$OLLAMA_ADDR"
+)
+
+# The backend's settings on the live machine. The backend reads only real
+# environment variables (it doesn't load server/.env). Everything not listed
+# keeps its default (server/.env.example).
+BACKEND_SETTINGS=(
+  SOURCE_REFRESH_HOURS=0   # no automatic refresh: npm run live:refresh by hand
+  PLAN_PREWARM=true
+)
+EXTRA_BACKEND_SETTINGS=()  # for config.local.sh

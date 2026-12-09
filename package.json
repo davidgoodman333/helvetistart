@@ -7,7 +7,19 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "live:start": "bash deploy/start.sh",
+    "live:stop": "bash deploy/stop.sh",
+    "live:status": "bash deploy/status.sh",
+    "live:freeze": "bash deploy/freeze.sh on",
+    "live:unfreeze": "bash deploy/freeze.sh off",
+    "live:refresh": "bash deploy/refresh.sh",
+    "live:backup": "bash deploy/backup.sh",
+    "live:reset": "bash deploy/reset.sh",
+    "live:restart": "bash deploy/restart.sh",
+    "live:update": "bash deploy/updater.sh --once",
+    "live:facts": "bash deploy/run.sh facts",
+    "live:usertest": "bash deploy/run.sh usertest"
   },
   "dependencies": {
     "react": "^19.0.0",

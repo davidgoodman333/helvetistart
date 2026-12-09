@@ -1,0 +1,6 @@
+# Made by the live scripts on the laptop that runs the site: never commit.
+logs/
+backups/
+state/
+exports/
+config.local.sh

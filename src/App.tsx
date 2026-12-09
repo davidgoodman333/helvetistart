@@ -1404,6 +1404,7 @@ function DocumentDropzone({ onFiles, disabled }: { onFiles: (files: FileList) =>
       <small>
         PDF, photo (JPG, PNG) or text file, up to {MAX_DOCUMENT_MB} MB. For a paper letter, a phone photo works.
       </small>
+      <small>Demo version: please use a sample, not a real ID or a letter with your personal data.</small>
       <input
         ref={input}
         type="file"

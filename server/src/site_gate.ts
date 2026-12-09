@@ -105,13 +105,16 @@ export function testerUserId(tester: Tester): number | null {
 }
 
 function client(req: Request): string {
-  // Behind a tunnel every request comes from this machine, and the tunnel passes
-  // the visitor's address on in a header. Anyone can send that header, so it is
-  // only believed when the request really comes from this machine.
+  // Behind Tailscale Funnel every request comes from this machine, and Funnel
+  // passes the visitor's address on in X-Forwarded-For, replacing any the
+  // visitor sent. Anyone can send that header, so it is only believed when the
+  // request really comes from this machine; the last entry is the one our own
+  // proxy added. CF-Connecting-IP is not used: Funnel passes a visitor's own
+  // copy through unchanged, so a new made-up one per try would dodge the lock.
   const direct = req.socket.remoteAddress ?? "unknown";
   if (direct === "127.0.0.1" || direct === "::1" || direct === "::ffff:127.0.0.1") {
-    const forwarded = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? "");
-    return forwarded.split(",")[0].trim() || direct;
+    const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",");
+    return forwarded[forwarded.length - 1].trim() || direct;
   }
   return direct;
 }
@@ -186,6 +189,7 @@ function page(res: Response, next: string, message = "", status = 401) {
   </form>
   ${error}
   <p class="note">This test version is only open to the HelvetiStart team. Taking part in the user test? Enter the code you were given.</p>
+  <p class="note">Demo version for our user test. Please don't upload real ID documents or letters with personal data; use a sample instead.</p>
 </main></body></html>`);
 }
 

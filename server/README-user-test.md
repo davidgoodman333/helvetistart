@@ -28,7 +28,7 @@ npm run usertest -- codes list
 
 The codes are kept in `server/tester_codes.txt` (git-ignored, like the password; `HELVETISTART_TESTER_CODES_FILE` points elsewhere). The letter O counts as the digit 0, so `SOW` and `S0W` are the same code. Deleting a code from the file ends the sessions of its group at once.
 
-The tester types the code on the password page instead of the password. Each time a code is entered, the tester gets the next participant number (T01, T02, ...). It shows on the first onboarding screen, in the sidebar or menu ("User test · Session T03 · Non-EU") and at the top of the questionnaire, so it can go next to the session notes.
+The tester types the code on the password page instead of the password. Each time a code is entered, the tester gets the next participant number (T01, T02, ...). It shows on the first onboarding screen, in the sidebar or menu ("User test · Session T03"; the group is not shown to the tester) and at the top of the questionnaire, so it can go next to the session notes.
 
 What a tester gets (`src/site_gate.ts`, `TESTER_API`):
 

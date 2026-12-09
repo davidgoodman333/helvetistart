@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import CloseButton from "./CloseButton";
-import { FeedbackAnswers, sendFeedback, Tester, TESTER_GROUPS } from "./api";
+import { FeedbackAnswers, sendFeedback, Tester } from "./api";
 
 // The user test's questionnaire, as in Flatty, shaped by the "User test TEMPLATE"
 // sheet of HelvetiStart_Interviews.xlsx, in plain language. The item ids are the
@@ -219,7 +219,7 @@ export default function Feedback({ tester, onClose }: { tester: Tester | null; o
       <div className="drawer-heading">
         <div>
           <p className="eyebrow">
-            {tester ? `Test session ${tester.id} · ${TESTER_GROUPS[tester.group]}` : "Feedback"}
+            {tester ? `Test session ${tester.id}` : "Feedback"}
           </p>
           <h2 id="feedback-title" ref={heading} tabIndex={-1}>
             {sent ? "Thank you!" : "How was HelvetiStart?"}

@@ -19,7 +19,6 @@ import {
   getHealth,
   getSiteSession,
   SiteSession,
-  TESTER_GROUPS,
   getStopFeedback,
   loadSession,
   preparePlan,
@@ -839,7 +838,7 @@ function Onboarding({
                 <h2>{loggingIn ? "Welcome back." : "Welcome to Switzerland."}</h2>
                 {tester ? (
                   <p className="tester-welcome">
-                    User test · session <strong>{tester.id}</strong> ({TESTER_GROUPS[tester.group]}). Thank you for
+                    User test · session <strong>{tester.id}</strong>. Thank you for
                     taking part! Nothing you enter is linked to your name.
                   </p>
                 ) : (
@@ -1962,7 +1961,7 @@ function Dashboard({
     <div className="site-session">
       <p>User test</p>
       <strong>
-        Session {site.tester.id} · {TESTER_GROUPS[site.tester.group]}
+        Session {site.tester.id}
       </strong>
       <a href="/__gate/logout" onClick={() => clearSession()}>
         End test session

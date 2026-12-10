@@ -1,0 +1,18 @@
+Group      n     SUS  Useful   Ease  Intent  Trust agree  Sources  Deadlines  Upload OK
+EU East    1    67.5    3.00   3.67    2.50           0%     2.00       2.00       100%
+All        1    67.5    3.00   3.67    2.50           0%     2.00       2.00       100%
+
+SUS 0-100 (68 = average). Useful, Ease, Intent: TAM means, 1-5. Trust agree and Upload OK: share answering 4 or 5.
+Sources: 'seeing the source made me trust it more'. Deadlines: 'I trust the deadlines in my plan' (both means, 1-5).
+
+Documents (1 of 1 testers uploaded one): trust in the explanation, mean 3.00
+
+Does HelvetiStart help with this? (yes / partly / no / not a problem for me)
+  Knowing what to do in which order                        1 / 0 / 0 / 0
+  Knowing the deadlines and not missing them               0 / 1 / 0 / 0
+  Understanding official letters and websites in German    0 / 1 / 0 / 0
+  Visa or residence permit: rules, documents and order     0 / 1 / 0 / 0
+  Health insurance: what you need, and the exemption       0 / 0 / 1 / 0
+  Information spread over many websites                    0 / 1 / 0 / 0
+  BFH admin (IS-Academia, modules, Learning Agreement)     0 / 1 / 0 / 0
+  Money: bank account, costs, proof of financial means     0 / 1 / 0 / 0

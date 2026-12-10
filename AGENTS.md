@@ -1,3 +1,5 @@
+> About HelvetiStart itself, see [README.md](README.md). Most of this file is the Figma Make template's guide for AI coding agents.
+
 # figma-make-app
 
 React + Vite + Tailwind CSS project running inside Figma Make.

@@ -2801,6 +2801,21 @@ label + .fixed-field {
   margin: 20px 0 0 63px;
 }
 
+/* Instead of the tabs, for a plan without BFH steps (Bachelor's degree). */
+.section-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 20px 0 0 63px;
+  max-width: 560px;
+}
+
+@media (max-width: 520px) {
+  .section-note {
+    margin-left: 0;
+  }
+}
+
 .section-tab {
   align-items: center;
   background: transparent;

@@ -597,6 +597,9 @@ const OPTIONS = {
 
 const EHIC = "European Health Insurance Card (EHIC)";
 
+/** The types of stay that get BFH's own steps (server/src/plan-rules.ts, `incoming`). */
+const INCOMING_DEGREES: readonly string[] = ["Exchange semester", "Double degree"];
+
 /** **bold** inside a line; everything else stays plain text. */
 function inlineMarks(text: string): React.ReactNode[] {
   return text
@@ -2099,6 +2102,13 @@ function Dashboard({
                   );
                 })}
               </div>
+            )}
+            {/* Bachelor's students get no BFH steps (plan-rules.ts), so no tabs: say why. */}
+            {!hasBfhSection && stops.length > 0 && !INCOMING_DEGREES.includes(profile.degree) && (
+              <p className="section-note">
+                BFH’s own steps (IS-Academia, Learning Agreement, Welcome Days) are written for exchange and double
+                degree students, so your plan covers your move to Switzerland.
+              </p>
             )}
             {planProblem && (
               <div className="plan-note plan-problem" role="alert">

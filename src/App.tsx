@@ -2258,7 +2258,6 @@ function Dashboard({
           <section className="dashboard-main documents-main">
             <div className="dashboard-title">
               <div>
-                <p className="eyebrow">Translate and understand</p>
                 <h1>Documents</h1>
                 <p>{DOCUMENTS_INTRO}</p>
               </div>
@@ -2724,7 +2723,20 @@ function Dashboard({
                         <div className="chat-sources">
                           {message.sources.map((source) => {
                             const label = `[${(source.refs ?? [source.n]).join(", ")}] ${source.title}`;
-                            return source.url ? (
+                            // The app's own page opens inside the app, not in a new tab.
+                            const inApp = source.url === "/how-it-works";
+                            return inApp ? (
+                              <a
+                                key={source.n}
+                                href={HOW_IT_WORKS_URL}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  showView("how");
+                                }}
+                              >
+                                {label}
+                              </a>
+                            ) : source.url ? (
                               <a key={source.n} href={source.url} target="_blank" rel="noreferrer">
                                 {label} ↗
                               </a>

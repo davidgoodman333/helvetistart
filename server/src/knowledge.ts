@@ -265,8 +265,11 @@ export type RetrievedChunk = {
 };
 
 /** The page a student can open for a passage: its own web URL, or a local note's public link. */
+/** The app's own "How HelvetiStart works" page: the one link that isn't a web source. */
+export const APP_PAGE_URL = "/how-it-works";
+
 export function publicUrl(c: { url: string; link?: string }): string {
-  if (c.url.startsWith("https://")) return c.url;
+  if (c.url.startsWith("https://") || c.url === APP_PAGE_URL) return c.url;
   return c.link?.startsWith("https://") ? c.link : "";
 }
 

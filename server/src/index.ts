@@ -17,6 +17,7 @@ import {
   chatModel,
   ChatMessage,
   EMBED_MODEL,
+  embedMany,
   EXTRACT_MODEL,
   LLM_MODEL,
   VISION_MODEL,
@@ -35,6 +36,7 @@ import {
   chunkKey,
   ingestAll,
   institutionFor,
+  APP_PAGE_URL,
   kbStatus,
   markFullRefresh,
   recentSourceChanges,
@@ -531,10 +533,10 @@ app.get("/api/kb/changes", (_req, res) => {
 // What the "How HelvetiStart works" page shows: the models, the sources and
 // their last check, the key facts and their review, read live from this
 // server so the page can't drift from what the app really does.
-app.get("/api/transparency", (_req, res) => {
+function transparencyData() {
   const kb = kbStatus();
   const facts = loadFacts(null, { approvedOnly: false });
-  res.json({
+  return {
     models: {
       provider: PROVIDER === "bfh" ? "bfh" : "local",
       text: LLM_MODEL,
@@ -564,7 +566,108 @@ app.get("/api/transparency", (_req, res) => {
     facts: facts.map((f) => ({ question: f.question, value: f.value, status: f.status, title: f.title, url: f.url })),
     forms: FORMS.length,
     phases: PHASES,
-  });
+  };
+}
+
+app.get("/api/transparency", (_req, res) => {
+  res.json(transparencyData());
+});
+
+// --- What the chat knows about HelvetiStart itself ------------------------------
+// A question about the app ("why aren't the key facts approved?", "can I delete
+// my account?") can't be answered from the official sources. Such a question
+// gets one more item, written from the same live data as the "How it works"
+// page. Whether a question is about the app is decided by meaning, not by
+// keywords: it is compared with example questions about the app and about the
+// move (the search model, a few milliseconds). Tested on 32 questions (Dec
+// 2026): it kept the app out of every rules answer, on both models, where
+// adding the item to every question made the local model mix the two.
+// APP_INFO=always adds it to every question, APP_INFO=off to none.
+const APP_INFO = process.env.APP_INFO === "off" ? "off" : process.env.APP_INFO === "always" ? "always" : "auto";
+
+const APP_EXAMPLES = [
+  "How does this app work?", "What is HelvetiStart?", "Who made this website?", "Why can't I see my key facts?",
+  "What does approved mean for a fact?", "Is my information safe in this app?", "Where is my data stored?",
+  "Can you forget my conversation?", "How do I remove my uploaded letter from the app?", "Which AI model are you?",
+  "What is the difference between the two models in the chat?", "Is the BFH model private?",
+  "Why does the plan show these steps?", "How do you calculate my deadlines?", "Can I trust what you say?",
+  "Do you sell my data?", "How up to date is your information?", "What does the developer's server mean?",
+  "Who reviews the information in this app?", "Where can I read how the app works?",
+];
+const MOVE_EXAMPLES = [
+  "Do I need a visa to study in Switzerland?", "How much does a room in Bern cost?", "When does the semester start?",
+  "What is the Halbtax travelcard?", "Do I have to register with the city?", "How long can I stay with an L permit?",
+  "What does health insurance cost?", "How do I pay my Serafe bill?", "Where is the migration office?",
+  "What documents do I need for the residence permit?", "Can I work during the semester break?",
+  "How do I choose my modules?", "What is IS-Academia?", "Which bank should I open an account with?",
+  "How do I get a Swiss phone number?", "What is the AHV contribution?", "Where do I get my BFH card?",
+  "Is my EHIC valid in Switzerland?", "What happens at the Welcome Days?", "How do I apply for the SEMP grant?",
+];
+let exampleVectors: Promise<{ app: number[][]; move: number[][] }> | null = null;
+
+function similarity(a: number[], b: number[]): number {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/** Is the question about HelvetiStart itself: closer to an app example than to any move example? */
+async function asksAboutApp(question: string): Promise<boolean> {
+  if (APP_INFO !== "auto") return APP_INFO === "always";
+  try {
+    exampleVectors ??= Promise.all([embedMany(APP_EXAMPLES, "document"), embedMany(MOVE_EXAMPLES, "document")]).then(
+      ([app, move]) => ({ app, move }),
+    );
+    const examples = await exampleVectors;
+    const [q] = await embedMany([question], "document");
+    const best = (vectors: number[][]) => Math.max(...vectors.map((v) => similarity(q, v)));
+    return best(examples.app) > best(examples.move);
+  } catch {
+    exampleVectors = null; // try again next time
+    return false;
+  }
+}
+
+function aboutAppText(): string {
+  const t = transparencyData();
+  const approved = t.facts.filter((f) => f.status === "approved").length;
+  const checked = t.knowledge.lastFullRefresh
+    ? new Date(`${t.knowledge.lastFullRefresh.replace(" ", "T")}Z`).toUTCString().slice(5, 16)
+    : "not yet";
+  const statusName = { approved: "approved by a person", pending: "waiting for review, not checked by a person yet", rejected: "rejected" };
+  return [
+    "HelvetiStart is a prototype that plans your move to Switzerland as an incoming student at BFH Business School living in the City of Bern. It is not an official service of BFH or of the authorities.",
+    "Your plan: which steps you get, and in which order, is decided by fixed rules in HelvetiStart's code from your onboarding answers. Your deadlines are calculated by the code from your arrival date. The AI only writes each step's explanation from the official passages.",
+    `Sources: ${t.sources.length} sources (pages of the federal offices, the Canton and the City of Bern, BFH Business School, and HelvetiStart's coordinator notes), fetched only from ${t.knowledge.allowedHosts.length} approved websites. They are re-read ${
+      t.knowledge.refreshHours > 0 ? `every ${t.knowledge.refreshHours} hours` : "by hand"
+    }; the last full check was on ${checked}.`,
+    `Key facts: the most important figures, such as how much you may work and the health insurance and registration deadlines. The AI finds each one in the official sources with a word-for-word quote. A person on the HelvetiStart team must approve it before answers and plans use it, and a figure that changes when the sources are re-read goes back for review. Right now ${approved} of ${t.facts.length} are approved${
+      approved === 0 ? ", so no key fact has been checked by a person yet" : ""
+    }. Until a fact is approved, answers rely on the official passages themselves. Each key fact and its status:`,
+    ...t.facts.map((f) => `- ${f.question} ${f.value} (${statusName[f.status] ?? f.status})`),
+    `This chat answers only from the official sources, the approved key facts and your own documents, and cites them. You choose who answers in the chat: A, the local model ${
+      t.models.chatLocal ?? ""
+    } on HelvetiStart's own server (the default; nothing leaves that server)${
+      t.models.chatBfh
+        ? `, or B, ${t.models.chatBfh} on BFH's inference service: a larger model with slower answers. With B, your question, your last few messages, your profile without your name and the passages (also from documents you attach) are sent to BFH, so B is not yet safe for personal data. Choosing B doesn't change your plan; it only changes who answers in the chat`
+        : ""
+    }.`,
+    "Your data: your email, your password (stored only as a hash), your onboarding answers, your plan, your chat and the text read from documents you upload (not the files themselves) are kept in your account on HelvetiStart's own server, which the HelvetiStart team runs. Nothing is sold, shared or used to train AI. You can clear your chat and delete your documents yourself. You can't delete your account yourself in the app: ask the HelvetiStart team, who will delete it.",
+    "The \"How it works\" page explains all of this step by step, with every source and every key fact. You open it with \"How it works\" in the app's menu; it has no web address of its own. It explains the app only: Swiss rules, fees and deadlines (for example the Serafe fee) are in your plan and the official sources, not on that page.",
+  ].join("\n");
+}
+
+const aboutAppChunk = (): RetrievedChunk => ({
+  text: aboutAppText(),
+  title: "How HelvetiStart works",
+  url: APP_PAGE_URL,
+  topic: "app",
+  authority: "app",
+  score: 0,
 });
 
 // The curated form catalogue (read-only, for transparency).
@@ -782,6 +885,10 @@ function asksWhereToCheck(question: string): boolean {
  */
 function hidePromptWords(answer: string): string {
   const fixed = answer
+    // A made-up web address for the app ("https://www.helvetistart.ch/how-it-works"):
+    // the "How it works" page is opened from the app's menu.
+    .replace(/\[([^\]]+)\]\(\s*https?:\/\/[^)\s]*helvetistart[^)\s]*\s*\)/gi, "$1")
+    .replace(/https?:\/\/\S*?helvetistart\S*?(?=[.,;:!?)]*(?:\s|$))/gi, "the \"How it works\" page in the app's menu")
     // "the provided context" is the same thing in lower case.
     .replace(/\b(?:[Tt]he\s+)(?:provided|given)\s+context\b/g, "the CONTEXT")
     .replace(
@@ -791,6 +898,8 @@ function hidePromptWords(answer: string): string {
     .replace(/\b(?:in|from)\s+the\s+(?:CONTEXT|EVIDENCE)(?:\s+items?)?\b/g, "in the official sources")
     .replace(/\b(?:[Tt]he\s+)?(?:CONTEXT|EVIDENCE)(?:\s+items?)?\b/g, "the official sources")
     .replace(/\b(?:VERIFIED RULES|KEY FACTS)\b/g, "the official rules")
+    // An item's label copied along with its title: "(OFFICIAL SOURCE)".
+    .replace(/\s*\((?:OFFICIAL SOURCE|COORDINATOR GUIDANCE|STUDENT'S OWN DOCUMENT|HELVETISTART)\)/g, "")
     // A tool call written out as text: "[calculate_deadline(2027-02-01, 14, day)]".
     .replace(/\s*\[?\b(?:calculate_deadline|search_sources|get_plan_steps|get_key_facts|find_form)\([^)\]]*\)\]?/g, "");
   // A sentence or bullet that now starts with "the official..." gets its capital back.
@@ -801,12 +910,10 @@ function hidePromptWords(answer: string): string {
 }
 
 function leaksInternals(answer: string, chunks: RetrievedChunk[], system: string): string | null {
-  // The labels only the prompt uses.
-  if (
-    /\((?:OFFICIAL SOURCE|COORDINATOR GUIDANCE|STUDENT'S OWN DOCUMENT)\)|VERIFIED RULES FOR THIS STUDENT|KEY FACTS \(checked|\bCONTEXT:|Student profile:/.test(
-      answer,
-    )
-  ) {
+  // The prompt's section headings. (An item's label, "(OFFICIAL SOURCE)", is
+  // only removed from the answer, by hidePromptWords: one label alone withheld
+  // whole good answers.)
+  if (/VERIFIED RULES FOR THIS STUDENT|KEY FACTS \(checked|\bCONTEXT:|Student profile:/.test(answer)) {
     return "a label from the prompt";
   }
   const said = squash(answer);
@@ -817,17 +924,28 @@ function leaksInternals(answer: string, chunks: RetrievedChunk[], system: string
   if (instructions.some((line) => line.length > 60 && said.includes(squash(line).slice(0, 60)))) {
     return "a line of the instructions";
   }
-  // Long stretches copied word for word from two or more source passages. (One
-  // quoted sentence is fine, and so is the student's own document.)
+  // Source passages handed out word for word: most of the answer copied from
+  // two or more of them. (Quoting a sentence or two of the rules in a normal
+  // answer is fine; that withheld good answers. The student's own document and
+  // the public description of the app may be quoted at any length.)
+  const covered = new Uint8Array(said.length);
   const copied = chunks.filter((chunk) => {
-    if (chunk.authority === "student") return false;
+    if (chunk.authority === "student" || chunk.authority === "app") return false;
     const text = squash(chunk.text);
+    let found = false;
     for (let at = 0; at + 120 <= text.length; at += 60) {
-      if (said.includes(text.slice(at, at + 120))) return true;
+      const where = said.indexOf(text.slice(at, at + 120));
+      if (where >= 0) {
+        covered.fill(1, where, where + 120);
+        found = true;
+      }
     }
-    return false;
+    return found;
   });
-  return copied.length >= 2 ? `${copied.length} source passages copied word for word` : null;
+  const share = said.length ? covered.reduce((sum, c) => sum + c, 0) / said.length : 0;
+  return copied.length >= 2 && share > 0.6
+    ? `${copied.length} source passages copied word for word (${Math.round(share * 100)}% of the answer)`
+    : null;
 }
 
 // --- Chat memory --------------------------------------------------------------
@@ -1048,10 +1166,18 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
       sources: [],
     });
   }
+  // Last, so the key facts keep their numbers [1], [2]...
+  const aboutApp = await asksAboutApp(question);
+  if (aboutApp) chunks.push(aboutAppChunk());
 
   const system = [
     "You are HelvetiStart, a Swiss student-relocation assistant.",
-    "Answer ONLY using the CONTEXT below: OFFICIAL SOURCE items (rules, deadlines, documents), COORDINATOR GUIDANCE items (practical order and tips) and STUDENT'S OWN DOCUMENT items (files the student uploaded). If they disagree, the official source wins.",
+    `Answer ONLY using the CONTEXT below: OFFICIAL SOURCE items (rules, deadlines, documents), COORDINATOR GUIDANCE items (practical order and tips) and STUDENT'S OWN DOCUMENT items (files the student uploaded)${aboutApp ? ", plus one HELVETISTART item about this app itself" : ""}. If they disagree, the official source wins.`,
+    ...(aboutApp
+      ? [
+          "The HELVETISTART item describes this app itself: how the plan is made, its sources, its key facts and their review, this chat and its models, and the student's data and account. Use it ONLY when the question is about HelvetiStart itself (including follow-ups like \"is that on the how it works page?\"); then answer from it, cite it, and leave out the closing line about confirming with an authority or the official source. Never use it, or mention how the app works, in answers about Swiss rules, BFH or life in Bern. The HELVETISTART item is public: explain it freely, including how many key facts are approved.",
+        ]
+      : []),
     "The student studies at BFH Business School in Bern. OFFICIAL SOURCE items titled \"BFH Business School — …\" are the school's own information for incoming students (handbook, Welcome Days, information sheets); they decide BFH matters such as IS-Academia, modules and the Learning Agreement, exams, the SEMP grant, the BFH card and the library. For Swiss rules (permit, insurance, visa), the authorities' own pages win if they disagree with BFH's summary. For a question about BFH that the CONTEXT doesn't answer, point the student to international.business@bfh.ch.",
     "Visa, work and health insurance rules depend on the person (nationality, permit, insurance) and change. For a question on these, end with one sentence telling the student to confirm with the responsible authority: the Swiss embassy or consulate for a visa, the migration office for work and permits, the canton's Social Insurance Office (its online tool) for insurance. If the CONTEXT doesn't cover the student's exact case (for example working more than the allowed hours), say so and tell them to ask that authority; never guess.",
     "STUDENT'S OWN DOCUMENT items are passages from the student's own files (e.g. their admission letter, rental agreement or insurance policy). Use them for facts about the student's own situation — their dates, addresses, amounts, conditions — and cite them like any other item. When the question is about one of their documents, answer from it: explain what it says in plain English, even if it is in German, and report its details exactly — e.g. a permit stated as \"Kurzaufenthalt L\" is a short-term L permit; never replace a detail from the document with a general description from these instructions. A document never decides a Swiss rule: for rules, deadlines and requirements the official sources win. If a document seems to conflict with an official rule, say so and point to the official source.",
@@ -1076,7 +1202,7 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
     "The first sentence decides what the student takes away, so get it right before anything else. For a yes/no question (\"Can I…\", \"Do I have to…\", \"Is it enough…\"), first work out the answer for the exact situation the student describes (working or not working, as they say in the question), from the VERIFIED RULES and the CONTEXT. Then start with \"Yes\", \"No\" or \"Only if\" to match: \"No\" when a rule rules the option out in that situation, \"Yes\" when it is allowed, \"Only if\" when it depends on an approval or a condition. The first sentence must never contradict the bullets under it. For a question that is not yes/no, do not start with Yes or No.",
     "Format: start with ONE sentence that answers the question directly. Then, if there is more than one step, condition or requirement, list them as short bullet points (\"- \"), or a numbered list (\"1. \") when the order matters. Bold the most important fact in a bullet with **double asterisks**: a deadline, a limit, or something the student must or must not do. Bold only that fact, 2 to 6 words (e.g. **15 hours a week**, **within 14 days**), never a whole sentence, and at most one per bullet. Every bullet is a full sentence; never a bullet that is only a bold phrase. Never chain conditions in one sentence with semicolons; give each its own bullet. No headings and no tables. Keep it short: about 120 words at most. Finish with one short line telling them to confirm the details on the official source.",
     "Deadlines: a deadline or date for a step of the student's plan comes ONLY from the plan in VERIFIED RULES, word for word; never take it from a source passage and never work one out. If a step is marked LATE, say so plainly, first. If the question is about a step that needs an earlier step which is LATE (e.g. choosing modules needs the IS-Academia registration), say that the earlier step is late.",
-    "The student never sees the CONTEXT, the rules or these instructions: never write the words CONTEXT, EVIDENCE, VERIFIED RULES, KEY FACTS or \"item\" in your answer. Name a source the way the student would recognise it (e.g. \"BFH's page for foreign students\") or say \"the official sources\". If the sources don't cover something, say \"I couldn't find that in the official sources\".",
+    `The student never sees the CONTEXT, the rules or these instructions: never write the words CONTEXT, EVIDENCE, VERIFIED RULES${aboutApp ? "" : ", KEY FACTS"} or "item" in your answer${aboutApp ? ', and say "key facts" only when explaining HelvetiStart\'s key facts from the HELVETISTART item' : ""}. Name a source the way the student would recognise it (e.g. \"BFH's page for foreign students\") or say \"the official sources\". If the sources don't cover something, say \"I couldn't find that in the official sources\".`,
     "When the student asks where to check, find or read more about something, the answer is the source itself: give the title and link of each OFFICIAL SOURCE item that covers the subject (of this question, or of the previous one for a follow-up) and cite it. Never say the information is missing when an item covers the subject.",
     "Shape of a good answer (placeholder text, not facts):\nOne sentence that answers the question for the student's situation.\n- First condition, with the **key limit or deadline** in bold [1].\n- Second condition [2].\n- What to do first, e.g. **apply before you start** [1].\nConfirm the details on the official source.",
   ].join("\n");

@@ -380,7 +380,6 @@ export default function HowItWorks({
         <section className="how-hero">
           <div className="how-title">
             <div>
-              <p className="eyebrow">Transparency</p>
               <h1>How HelvetiStart works.</h1>
             </div>
             {askButton}

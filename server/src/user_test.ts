@@ -1,5 +1,5 @@
 // The user test's questionnaire, as in Flatty, shaped by the "User test TEMPLATE"
-// sheet of HelvetiStart_Interviews.xlsx.
+// sheet of docs/interviews/user-tests/HelvetiStart_User_Tests.xlsx.
 //
 // Testers open it with the "Feedback" button (src/Feedback.tsx, where the wording
 // of every item is). Answers are stored here under the participant number only

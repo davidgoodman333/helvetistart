@@ -25,7 +25,7 @@ This is the canonical project structure. Start with task-relevant files below. O
 
 ## Backend, developer password and user test
 
-`server/` is the backend (Express + SQLite + a local model through Ollama); Vite forwards `/api` and `/__gate` to it on port 3001. As in Flatty, an optional developer password (`server/site_password.txt`, git-ignored) locks the site, and the same page takes the user test's entrance codes, one per group (W = EU West, E = EU East, N = Non-EU; `server/tester_codes.txt`, git-ignored). The questionnaire behind the "Feedback" button is `src/Feedback.tsx`, stored and scored by `server/src/user_test.ts`. See `server/README-user-test.md`.
+`server/` is the backend (Express + SQLite + a local model through Ollama; the chat can also use BFH's inference service when the student picks option B; see `server/src/llm.ts` and `server/.env.example`, and never read `server/.env`, which holds the API key). `src/HowItWorks.tsx` (at /how-it-works) explains every step to students, with live figures from `GET /api/transparency`: keep it true when behaviour changes; Vite forwards `/api` and `/__gate` to it on port 3001. As in Flatty, an optional developer password (`server/site_password.txt`, git-ignored) locks the site, and the same page takes the user test's entrance codes, one per group (W = EU West, E = EU East, N = Non-EU; `server/tester_codes.txt`, git-ignored). The questionnaire behind the "Feedback" button is `src/Feedback.tsx`, stored and scored by `server/src/user_test.ts`. See `server/README-user-test.md`.
 
 ## Dependencies
 

@@ -1,11 +1,13 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, FormEvent, useContext, useEffect, useMemo, useRef, useState } from "react";
 import CloseButton from "./CloseButton";
 import Feedback from "./Feedback";
-import Presence from "./Presence";
+import Presence, { EXIT_MS } from "./Presence";
+import SwissMark from "./SwissMark";
 import {
   ApiProfile,
   askAssistant,
   ChatMessage,
+  ChatModel,
   Citizenship,
   classifyCitizenship,
   clearChatHistory,
@@ -40,6 +42,19 @@ import {
   uploadDocument,
   waitForDocuments,
 } from "./api";
+
+/**
+ * Where the AI runs (server/src/llm.ts): on HelvetiStart's own server (the
+ * developer's) or on BFH's, and whether the chat may use BFH's model. The
+ * privacy notes name it. Local until the server says otherwise.
+ */
+const AiHost = createContext<{ host: "bfh" | "local"; bfhChat: boolean }>({ host: "local", bfhChat: false });
+
+/** Where the "How HelvetiStart works" page is (src/HowItWorks.tsx). */
+export const HOW_IT_WORKS_URL = `${import.meta.env.BASE_URL}how-it-works`;
+
+// The student's choice of chat model, remembered on this device.
+const CHAT_MODEL_KEY = "helvetistart.chatModel";
 
 /** Map AI-generated stops onto the Task shape the timeline already renders. */
 function planToTasks(stops: PlanStop[]): Task[] {
@@ -277,6 +292,14 @@ function ArrowIcon() {
   );
 }
 
+function ChevronIcon() {
+  return (
+    <svg className="chevron-icon" aria-hidden="true" viewBox="0 0 20 20">
+      <path d="M6 8l4 4 4-4" />
+    </svg>
+  );
+}
+
 function StopIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 20 20">
@@ -296,15 +319,6 @@ function PaperclipIcon() {
         strokeLinejoin="round"
       />
     </svg>
-  );
-}
-
-function SwissMark({ dark = false }: { dark?: boolean }) {
-  return (
-    <span className={`swiss-mark ${dark ? "dark" : ""}`} aria-hidden="true">
-      <i />
-      <b />
-    </span>
   );
 }
 
@@ -712,6 +726,7 @@ function Onboarding({
   onComplete: () => void | Promise<void>;
   site: SiteSession;
 }) {
+  const { host: aiHost } = useContext(AiHost);
   const [step, setStep] = useState(0);
   // In the user test there is no e-mail address: the tester's anonymous account.
   const tester = site.tester;
@@ -821,7 +836,12 @@ function Onboarding({
           <p className="fine-print">
             Grounded in official federal, cantonal, and university sources.
             <br />
-            Private by design · The AI runs on this computer
+            Private by design ·{" "}
+            {aiHost === "bfh" ? "The AI runs on BFH's servers" : "The AI runs on HelvetiStart's own server"}
+            <br />
+            <a className="how-link" href={HOW_IT_WORKS_URL}>
+              How HelvetiStart works
+            </a>
           </p>
         </section>
 
@@ -1108,6 +1128,7 @@ function LoadingScreen({
   startedAt: number;
   outlineAt: number | null;
 }) {
+  const { host: aiHost } = useContext(AiHost);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1180,7 +1201,7 @@ function LoadingScreen({
           </ol>
         )}
       </section>
-      <p className="source-note">Local AI · Official Swiss sources only</p>
+      <p className="source-note">{aiHost === "bfh" ? "AI hosted by BFH" : "Local AI"} · Official Swiss sources only</p>
     </main>
   );
 }
@@ -1439,6 +1460,7 @@ function DocumentRow({
   onAsk: () => void;
   onDelete: () => void;
 }) {
+  const { host: aiHost } = useContext(AiHost);
   const ready = document.status === "ready";
   const unrelated = ready && !document.relevant;
   const { urgency, days } = deadlineUrgency(ready ? document.deadline : "");
@@ -1468,8 +1490,8 @@ function DocumentRow({
           <div className="document-row-body">
             {document.status === "processing" && (
               <p className="document-note">
-                Being read and translated on this computer. Typed PDFs take seconds; photos and scans can take a few
-                minutes.
+                Being read and translated {aiHost === "bfh" ? "by BFH's AI" : "on HelvetiStart's server"}. Typed PDFs
+                take seconds; photos and scans can take a few minutes.
               </p>
             )}
             {document.status === "failed" && <p className="document-note error">{document.error}</p>}
@@ -1556,6 +1578,7 @@ function Dashboard({
   onDismissProblem: () => void;
   site: SiteSession;
 }) {
+  const { host: aiHost } = useContext(AiHost);
   // Use the AI-generated stops when available; otherwise fall back to the
   // built-in starter list so the dashboard always renders something.
   const stops = useMemo<Task[]>(() => (plan && plan.stops.length > 0 ? planToTasks(plan.stops) : tasks), [plan]);
@@ -1669,6 +1692,21 @@ function Dashboard({
   // composer and is sent together with the text, as one message.
   const [attachedIds, setAttachedIds] = useState<number[]>([]);
   const [attaching, setAttaching] = useState(false);
+  const chatTextInput = useRef<HTMLInputElement>(null);
+  // Who answers in the chat: A, the model on HelvetiStart's own (the
+  // developer's) server, or B, BFH's model, which isn't cleared for personal
+  // data yet. B is only offered when the server has it.
+  const bfhChatModel = site.chatModels?.bfh ?? null;
+  const [chatModelChoice, setChatModelChoice] = useState<ChatModel>(() =>
+    localStorage.getItem(CHAT_MODEL_KEY) === "bfh" ? "bfh" : "local",
+  );
+  const chatModel: ChatModel = bfhChatModel ? chatModelChoice : "local";
+  const [modelMenu, setModelMenu] = useState(false);
+  function chooseChatModel(model: ChatModel) {
+    setChatModelChoice(model);
+    localStorage.setItem(CHAT_MODEL_KEY, model);
+    setModelMenu(false);
+  }
   // What the assistant is doing for the message just sent.
   const [chatStage, setChatStage] = useState<"reading" | "answering">("answering");
   const chatFileInput = useRef<HTMLInputElement>(null);
@@ -1715,9 +1753,13 @@ function Dashboard({
       .filter(Boolean)
       .join("\n");
 
+  // "Ask about it": the chat opens with the document attached, and the student
+  // asks their own question; it is sent together with the document.
   function askAboutDocument(document: UploadedDocument) {
     openDrawer("assistant");
-    sendChat("What does this document say, and is there anything I need to do because of it?", [document.id]);
+    setAttachedIds((current) => (current.includes(document.id) ? current : [...current, document.id]));
+    // Once the drawer is open.
+    window.setTimeout(() => chatTextInput.current?.focus(), EXIT_MS);
   }
 
   const firstName = profile.firstName.trim();
@@ -1892,6 +1934,7 @@ function Dashboard({
         ready.map((document) => document.id),
         // So the assistant doesn't call a step late that the student has done.
         stops.filter((task) => completed.includes(task.id)).map((task) => task.title),
+        chatModel,
       );
       setMessages((current) => [
         ...current,
@@ -1982,6 +2025,9 @@ function Dashboard({
       {sessionInfo}
       <p>Sources last checked</p>
       <strong>{sourcesChecked ? formatDay(sourcesChecked) : "—"}</strong>
+      <a className="how-link" href={HOW_IT_WORKS_URL}>
+        How HelvetiStart works
+      </a>
       <details className="verify-info">
         <summary>How we verify information</summary>
         <p>
@@ -2380,6 +2426,66 @@ function Dashboard({
               </div>
               <CloseButton onClick={() => setShowAssistant(false)} />
             </div>
+            {bfhChatModel && (
+              <div className="model-picker">
+                <button
+                  type="button"
+                  className={`model-button ${chatModel === "bfh" ? "external" : ""}`}
+                  aria-haspopup="true"
+                  aria-expanded={modelMenu}
+                  onClick={() => setModelMenu((open) => !open)}
+                >
+                  <span className="model-letter">{chatModel === "bfh" ? "B" : "A"}</span>
+                  {chatModel === "bfh" ? "Model on BFH’s server" : "Model on the developer’s server"}
+                  <ChevronIcon />
+                </button>
+                <Presence show={modelMenu}>
+                  {() => (
+                    <>
+                      <div className="model-backdrop" onClick={() => setModelMenu(false)} />
+                      <div className="model-menu" role="radiogroup" aria-label="Who answers">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={chatModel === "local"}
+                          className={chatModel === "local" ? "chosen" : ""}
+                          onClick={() => chooseChatModel("local")}
+                        >
+                          <span className="model-letter">A</span>
+                          <span>
+                            <strong>Local model on the developer’s server</strong>
+                            <small>
+                              {site.chatModels?.local} · Your questions, profile and documents stay on HelvetiStart’s
+                              own server.
+                            </small>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={chatModel === "bfh"}
+                          className={chatModel === "bfh" ? "chosen" : ""}
+                          onClick={() => chooseChatModel("bfh")}
+                        >
+                          <span className="model-letter">B</span>
+                          <span>
+                            <strong>Local model on BFH’s server</strong>
+                            <em className="model-warning">Not yet safe for personal data</em>
+                            <small>
+                              {bfhChatModel} · A larger model, with slower answers. Your question, your profile details
+                              and any attached document go to BFH’s inference service.
+                            </small>
+                          </span>
+                        </button>
+                        <a className="model-more" href={`${HOW_IT_WORKS_URL}#assistant`}>
+                          What happens to your question
+                        </a>
+                      </div>
+                    </>
+                  )}
+                </Presence>
+              </div>
+            )}
             <div className="assistant-thread">
               {messages.length === 0 && !chatBusy && (
                 <div className="assistant-empty">
@@ -2541,7 +2647,8 @@ function Dashboard({
               />
               <input
                 aria-label="Ask a question"
-                placeholder="Ask about your move…"
+                ref={chatTextInput}
+                placeholder={attachedDocs.length > 0 ? "Ask about this document…" : "Ask about your move…"}
                 value={chatInput}
                 onChange={(event) => setChatInput(event.target.value)}
                 disabled={chatBusy}
@@ -2564,7 +2671,16 @@ function Dashboard({
                 </button>
               )}
             </form>
-            <p className="assistant-footnote">Running a local model · Check details on the official source</p>
+            {chatModel === "bfh" ? (
+              <p className="assistant-footnote external">
+                BFH’s server · Not yet safe for personal data: leave out names, numbers and private documents
+              </p>
+            ) : (
+              <p className="assistant-footnote">
+                {aiHost === "bfh" ? "AI hosted by BFH" : "Local model on the developer’s server"} · Check details on the
+                official source
+              </p>
+            )}
           </div>
         )}
       </Presence>
@@ -2666,6 +2782,7 @@ function ProfilePanel({
   onSave: (draft: Profile) => Promise<void>;
   onRebuildPlan: () => void;
 }) {
+  const { host: aiHost, bfhChat } = useContext(AiHost);
   const [draft, setDraft] = useState<Profile>(profile);
   const [stored, setStored] = useState<"loading" | "ok" | "unavailable">("loading");
   const [saving, setSaving] = useState(false);
@@ -2734,7 +2851,7 @@ function ProfilePanel({
 
       <p className="profile-intro">
         {stored === "ok"
-          ? "These are the details saved for your account. Only the AI running on this device uses them."
+          ? `These are the details saved for your account. Only HelvetiStart's AI uses them: on ${aiHost === "bfh" ? "BFH's servers" : "HelvetiStart's own server"}${aiHost === "local" && bfhChat ? ", or on BFH's server for chat questions you send there" : ""}.`
           : stored === "loading"
             ? "Loading your saved details…"
             : "Couldn't load your saved details — showing what this browser remembers."}
@@ -3098,32 +3215,36 @@ export default function App() {
     setProfile((current) => mergeProfile({ ...current, ...draft }, details?.profile ?? draft));
   }
 
-  return screen === "onboarding" ? (
-    <Onboarding
-      profile={profile}
-      setProfile={setProfile}
-      onSignIn={handleSignIn}
-      onComplete={handleComplete}
-      site={site}
-    />
-  ) : screen === "resuming" ? (
-    <ResumeScreen />
-  ) : screen === "loading" ? (
-    <LoadingScreen profile={profile} plan={plan} startedAt={planStartedAt} outlineAt={outlineAt} />
-  ) : (
-    <Dashboard
-      profile={profile}
-      plan={plan}
-      userId={userId}
-      onReset={() => setScreen("onboarding")}
-      onLogout={handleLogout}
-      onSaveProfile={handleSaveProfile}
-      onRebuildPlan={() => buildPlan(profile, "update")}
-      onRetryPlan={() => buildPlan(profile, plan && plan.stops.length > 0 ? "update" : "onboarding")}
-      updatingPlan={updatingPlan}
-      planProblem={planProblem}
-      site={site}
-      onDismissProblem={() => setPlanProblem(null)}
-    />
+  return (
+    <AiHost.Provider value={{ host: site.ai ?? "local", bfhChat: Boolean(site.chatModels?.bfh) }}>
+      {screen === "onboarding" ? (
+        <Onboarding
+          profile={profile}
+          setProfile={setProfile}
+          onSignIn={handleSignIn}
+          onComplete={handleComplete}
+          site={site}
+        />
+      ) : screen === "resuming" ? (
+        <ResumeScreen />
+      ) : screen === "loading" ? (
+        <LoadingScreen profile={profile} plan={plan} startedAt={planStartedAt} outlineAt={outlineAt} />
+      ) : (
+        <Dashboard
+          profile={profile}
+          plan={plan}
+          userId={userId}
+          onReset={() => setScreen("onboarding")}
+          onLogout={handleLogout}
+          onSaveProfile={handleSaveProfile}
+          onRebuildPlan={() => buildPlan(profile, "update")}
+          onRetryPlan={() => buildPlan(profile, plan && plan.stops.length > 0 ? "update" : "onboarding")}
+          updatingPlan={updatingPlan}
+          planProblem={planProblem}
+          site={site}
+          onDismissProblem={() => setPlanProblem(null)}
+        />
+      )}
+    </AiHost.Provider>
   );
 }

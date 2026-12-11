@@ -1,6 +1,6 @@
 # User test and developer password
 
-The same setup as Flatty: a developer password in front of the site, one entrance code per group for the user test, a **Feedback** questionnaire, and commands for the team. The questionnaire follows the "User test TEMPLATE" sheet of `HelvetiStart_Interviews.xlsx`.
+The same setup as Flatty: a developer password in front of the site, one entrance code per group for the user test, a **Feedback** questionnaire, and commands for the team. The questionnaire follows the "User test TEMPLATE" sheet of `docs/interviews/user-tests/HelvetiStart_User_Tests.xlsx`.
 
 ## Developer password
 

@@ -8,7 +8,7 @@
 import { addColumnIfMissing, db } from "./db.js";
 import { extractText as extractPdfPages, getDocumentProxy, renderPageAsImage } from "unpdf";
 import { chunkText } from "./knowledge.js";
-import { chat, embed, embedMany, EMBED_MODEL, stripThinking, VISION_MODEL } from "./llm.js";
+import { chat, embed, embedMany, EMBED_MODEL, PROVIDER, stripThinking, VISION_MODEL } from "./llm.js";
 import { numbersSupported } from "./grounding.js";
 
 db.exec(`
@@ -469,8 +469,10 @@ async function processDocument(id: number, kind: Kind, filename: string, bytes: 
     const message = (err as Error).message;
     console.warn(`Reading document ${id} (${filename}) failed: ${message}`);
     db.prepare("UPDATE user_documents SET status = 'failed', error = ? WHERE id = ?").run(
-      /Local LLM|Embedding|fetch failed/i.test(message)
-        ? "The local AI model couldn't read this file. Check that Ollama is running, then upload it again."
+      /Local LLM|BFH LLM|Embedding|fetch failed/i.test(message)
+        ? PROVIDER === "bfh"
+          ? "BFH's AI service couldn't read this file. Please upload it again in a moment."
+          : "The local AI model couldn't read this file. Check that Ollama is running, then upload it again."
         : message,
       id,
     );

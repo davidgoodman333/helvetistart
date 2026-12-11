@@ -120,7 +120,19 @@ export async function saveProfile(userId: number, profile: ApiProfile): Promise<
 /** Someone in the user test: participant number, group (W, E, N) and the anonymous account they use. */
 export type Tester = { id: string; group: "W" | "E" | "N"; email: string };
 /** userId: the student logged in on this device (null: nobody; undefined: unknown, the backend didn't answer). */
-export type SiteSession = { gate: boolean; developer: boolean; tester: Tester | null; userId?: number | null };
+/** ai: where the AI runs, BFH's servers or this computer (shown in the privacy notes). */
+export type SiteSession = {
+  gate: boolean;
+  developer: boolean;
+  tester: Tester | null;
+  userId?: number | null;
+  ai?: "bfh" | "local";
+  /** The chat models the student can choose between: bfh is null when BFH isn't set up. */
+  chatModels?: { local: string; bfh: string | null };
+};
+
+/** Who answers in the chat: the model on the developer's server, or BFH's. */
+export type ChatModel = "local" | "bfh";
 
 export const TESTER_GROUPS: Record<Tester["group"], string> = { W: "EU West", E: "EU East", N: "Non-EU" };
 
@@ -189,7 +201,7 @@ export function clearSession(): void {
   }
 }
 
-// --- AI features (all served by the LOCAL model) ----------------------------
+// --- AI features (served by BFH's models or a local one: server/src/llm.ts) --
 
 /** A source page behind an answer; `refs` are all the [n] numbers that point to it. */
 export type AssistantSource = { n: number; refs?: number[]; title: string; url: string };
@@ -232,7 +244,7 @@ export type Plan = {
   notice?: string;
 };
 
-/** Is the server up, and does the local AI model answer? null: the server can't be reached. */
+/** Is the server up, and does the AI model answer? null: the server can't be reached. */
 export async function getHealth(): Promise<{ ok: boolean; ai: boolean } | null> {
   try {
     const res = await apiFetch(`${API_BASE}/api/health`, { signal: AbortSignal.timeout(5000) });
@@ -259,7 +271,7 @@ export async function saveDoneSteps(userId: number, done: string[]): Promise<voi
   if (!res.ok) throw new Error("Could not save your progress.");
 }
 
-/** Have the server load the local models now, so the plan isn't also waiting on that. */
+/** Have the server load the models now, so the plan isn't also waiting on that. */
 export function warmUpModels(): void {
   apiFetch(`${API_BASE}/api/warmup`, { method: "POST" }).catch(() => {
     // backend not running — the plan request will report it
@@ -290,7 +302,7 @@ type PlanEvent =
 /**
  * Build the personalised, source-grounded plan. The server sends it as it is
  * made: every stop at once (what to do, why it's in this plan, its form), then
- * each stop's details as the local AI finishes writing them. `onUpdate` is
+ * each stop's details as the AI finishes writing them. `onUpdate` is
  * called with the plan so far each time, so the app can show it straight away.
  */
 export async function generatePlan(
@@ -359,7 +371,7 @@ export type ChatMessage = {
 };
 
 /**
- * Ask the local AI assistant a question, grounded in official sources. When
+ * Ask the AI assistant a question, grounded in official sources. When
  * signed in, the server remembers the conversation; otherwise the recent
  * messages are sent along so follow-up questions still make sense.
  */
@@ -374,6 +386,8 @@ export async function askAssistant(
   documentIds: number[] = [],
   /** Titles of the plan steps the student has marked complete. */
   completedSteps: string[] = [],
+  /** Who answers (the student's choice in the chat). */
+  model: ChatModel = "local",
 ): Promise<{ answer: string; sources: AssistantSource[] }> {
   const res = await apiFetch(`${API_BASE}/api/assistant`, {
     method: "POST",
@@ -385,6 +399,7 @@ export async function askAssistant(
       userId,
       documentIds,
       completedSteps,
+      model,
       history: history.map(({ role, text }) => ({ role, text })),
     }),
   });
@@ -395,6 +410,44 @@ export async function askAssistant(
   };
   if (!res.ok) throw new Error(data.error ?? "The assistant is unavailable.");
   return { answer: data.answer ?? "", sources: data.sources ?? [] };
+}
+
+/** What the "How HelvetiStart works" page shows, read live from the server. */
+export type Transparency = {
+  models: {
+    provider: "local" | "bfh";
+    text: string;
+    vision: string;
+    embed: string;
+    extract: string;
+    chatLocal: string | null;
+    chatBfh: string | null;
+  };
+  knowledge: {
+    sources: number;
+    passages: number;
+    lastFullRefresh: string | null;
+    refreshHours: number;
+    allowedHosts: string[];
+  };
+  sources: {
+    id: string;
+    title: string;
+    url: string | null;
+    authority: "official" | "coordinator";
+    topic: string;
+    appliesTo: "all" | "eu" | "non-eu";
+    lang: string;
+  }[];
+  facts: { question: string; value: string; status: "approved" | "pending" | "rejected"; title: string; url: string }[];
+  forms: number;
+  phases: string[];
+};
+
+export async function getTransparency(): Promise<Transparency> {
+  const res = await apiFetch(`${API_BASE}/api/transparency`);
+  if (!res.ok) throw new Error("Could not load the details.");
+  return (await res.json()) as Transparency;
 }
 
 /** How complete the knowledge base is, and when its sources were last checked. */
@@ -434,7 +487,7 @@ export async function getStopFeedback(
   return data.feedback ?? "";
 }
 
-// --- Uploaded documents (read and summarised by the LOCAL models) ------------
+// --- Uploaded documents (read and summarised by the AI models) ----------------
 
 export type KeyDetail = { label: string; value: string };
 

@@ -51,7 +51,7 @@ const TESTER_KEY = crypto.createHash("sha256").update(`helvetistart-tester:${PAS
 // the test. Not: ingest, key-fact review, source changes, forms, old task
 // progress, or the questionnaire export.
 const TESTER_API = new RegExp(
-  "^/api/(health|warmup|session|login|logout|citizenship/classify|kb/status|assistant" +
+  "^/api/(health|warmup|session|login|logout|citizenship/classify|kb/status|transparency|assistant" +
     "|plan/(stream|prepare|feedback)|profile/\\d+|chat/\\d+|steps-done/\\d+" +
     "|documents/\\d+(/\\d+(/save)?)?|tester/responses)$",
 );

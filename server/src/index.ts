@@ -1,3 +1,4 @@
+import "./env.js";
 import * as accounts from "./accounts.js";
 import express from "express";
 import cors from "cors";
@@ -10,14 +11,22 @@ import { userTestRouter } from "./user_test.js";
 import { noteRequest, startLiveStatus } from "./live_status.js";
 import { db } from "./db.js";
 import {
+  aiUnreachable,
+  BFH_ENABLED,
   chat,
+  chatModel,
   ChatMessage,
+  EMBED_MODEL,
+  EXTRACT_MODEL,
+  LLM_MODEL,
+  VISION_MODEL,
   chatTurn,
   forStudent,
   idleFor,
   llmAvailable,
-  LLM_MODEL,
   noteStudentActivity,
+  PROVIDER,
+  Provider,
   stripThinking,
   warmUp,
 } from "./llm.js";
@@ -34,7 +43,9 @@ import {
 } from "./knowledge.js";
 import { FORMS, verifyForms } from "./forms.js";
 import { classifyCitizenship, withServerStatus } from "./citizenship.js";
-import { formatDate, STEP_AFTER, STEP_MENTIONS, STEP_TOPICS } from "./plan-rules.js";
+import { formatDate, PHASES, STEP_AFTER, STEP_MENTIONS, STEP_TOPICS } from "./plan-rules.js";
+import { SOURCES } from "./sources.js";
+import { ALLOWED_HOSTS } from "./allowlist.js";
 import { numbersSupported } from "./grounding.js";
 import {
   buildContext,
@@ -177,6 +188,9 @@ app.get("/api/session", (req, res) => {
     developer: SITE_GATE && isDeveloper(req),
     tester: tester ? { ...tester, email: testerEmail(tester) } : null,
     userId: accounts.currentUserId(req), // the student logged in on this device
+    ai: PROVIDER === "bfh" ? "bfh" : "local", // where the AI runs, for the privacy notes
+    // The chat models the student can choose between (BFH's only with a key).
+    chatModels: { local: chatModel(PROVIDER), bfh: BFH_ENABLED ? chatModel("bfh") : null },
   });
 });
 
@@ -437,7 +451,7 @@ function runRefresh() {
 // Fetches the official sources (through the allow-list) and embeds them locally.
 app.post("/api/ingest", async (req, res) => {
   if (!(await llmAvailable())) {
-    return res.status(503).json({ error: "Local model not reachable (needed for embeddings)." });
+    return res.status(503).json({ error: `${aiUnreachable()} (Needed for embeddings.)` });
   }
   try {
     // `{ "only": ["source-id"] }` reads just those sources: for adding a new one
@@ -511,6 +525,45 @@ app.post("/api/kb/facts/:id/:decision(approve|reject)", (req, res) => {
 app.get("/api/kb/changes", (_req, res) => {
   res.json({
     changes: recentSourceChanges().map((src) => ({ ...src, affectsSteps: stepsUsing(src) })),
+  });
+});
+
+// What the "How HelvetiStart works" page shows: the models, the sources and
+// their last check, the key facts and their review, read live from this
+// server so the page can't drift from what the app really does.
+app.get("/api/transparency", (_req, res) => {
+  const kb = kbStatus();
+  const facts = loadFacts(null, { approvedOnly: false });
+  res.json({
+    models: {
+      provider: PROVIDER === "bfh" ? "bfh" : "local",
+      text: LLM_MODEL,
+      vision: VISION_MODEL,
+      embed: EMBED_MODEL,
+      extract: EXTRACT_MODEL,
+      chatLocal: PROVIDER === "ollama" ? chatModel("ollama") : null,
+      chatBfh: BFH_ENABLED ? chatModel("bfh") : null,
+    },
+    knowledge: {
+      sources: kb.sources,
+      passages: kb.chunks,
+      lastFullRefresh: kb.lastFullRefresh,
+      refreshHours: REFRESH_HOURS,
+      allowedHosts: ALLOWED_HOSTS,
+    },
+    sources: SOURCES.map((src) => ({
+      id: src.id,
+      title: src.title,
+      // A local coordinator note has no web page unless it names one.
+      url: src.link ?? (src.url.startsWith("local:") ? null : src.url),
+      authority: src.authority,
+      topic: src.topic,
+      appliesTo: src.appliesTo,
+      lang: src.lang,
+    })),
+    facts: facts.map((f) => ({ question: f.question, value: f.value, status: f.status, title: f.title, url: f.url })),
+    forms: FORMS.length,
+    phases: PHASES,
   });
 });
 
@@ -895,8 +948,15 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
     : (Array.isArray(req.body?.history) ? req.body.history : [])
         .filter((m: ChatTurn) => (m?.role === "user" || m?.role === "ai") && typeof m.text === "string")
         .slice(-CHAT_MEMORY);
-  if (!(await llmAvailable())) {
-    return res.status(503).json({ error: "The local AI model isn't reachable. Start Ollama." });
+  // Who answers: the model on the developer's server (default), or BFH's,
+  // when the student picks it in the chat. Search always runs here.
+  const provider: Provider = req.body?.model === "bfh" ? "bfh" : "ollama";
+  if (provider === "bfh" && !BFH_ENABLED) {
+    return res.status(400).json({ error: "BFH's model isn't set up on this server." });
+  }
+  // Search needs LLM_PROVIDER's embedding model; the answer, the chosen one.
+  for (const needed of new Set<Provider>([PROVIDER, provider])) {
+    if (!(await llmAvailable(needed))) return res.status(503).json({ error: aiUnreachable(needed) });
   }
 
   // Adding the student's situation steers search toward rules for their group
@@ -1100,7 +1160,10 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
     documents
       ? `DOCUMENTS THE STUDENT HAS UPLOADED (overview only; cite the numbered CONTEXT items):\n${documents}\n\n---\n`
       : ""
-  }Student profile:\n${summarizeProfile(profile)}\n\n${
+  }Student profile:\n${summarizeProfile(
+    // BFH's server isn't cleared for personal data: the name stays here.
+    provider === "bfh" ? { ...profile, firstName: "" } : profile,
+  )}\n\n${
     attached.length
       ? `The student attached ${attached.map((d) => `"${d.filename}"`).join(" and ")} ${attachedNow ? "to this message" : "earlier in this conversation, and this is a follow-up question"}. The question is about ${attached.length > 1 ? "those documents" : "that document"} unless it clearly says otherwise: answer from ${attached.length > 1 ? "their" : "its"} STUDENT'S OWN DOCUMENT items first, then add what the official sources require. Answer THIS question; do not repeat an earlier answer. If the question is where or how to send or hand something in, give the way (by post, online or in person), the address and the deadline exactly as the CONTEXT states them.\n\n`
       : ""
@@ -1130,6 +1193,8 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
     for (let round = 0; ; round++) {
       const mayUseTools = CHAT_TOOLS && round < CHAT_TOOL_ROUNDS;
       const turn = await chatTurn(messages, {
+        provider,
+        model: chatModel(provider),
         temperature: 0.1,
         tools: mayUseTools ? TOOL_SPECS : undefined,
         signal: stopped.signal,
@@ -1138,8 +1203,11 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
         raw = turn.content;
         break;
       }
-      messages.push({ role: "assistant", content: turn.content, tool_calls: turn.toolCalls });
-      for (const call of turn.toolCalls.slice(0, 3)) {
+      // At most three tools a turn. Only those go back in the conversation:
+      // BFH refuses a tool call left without its result.
+      const calls = turn.toolCalls.slice(0, 3);
+      messages.push({ role: "assistant", content: turn.content, tool_calls: calls });
+      for (const call of calls) {
         const name = call.function?.name ?? "";
         const { result } = await runTool(name, call.function?.arguments ?? {}, { profile });
         let content: string;
@@ -1158,7 +1226,7 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
         }
         toolsUsed.push(name);
         toolResults.push(content);
-        messages.push({ role: "tool", tool_name: name, content });
+        messages.push({ role: "tool", tool_name: name, tool_call_id: call.id, content });
       }
     }
     const grounded = dropUnsupportedNumbers(
@@ -1190,7 +1258,7 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
     const leak = leaksInternals(raw, chunks, system) ?? leaksInternals(checked, chunks, system);
     if (leak) {
       console.warn(`Chat answer withheld (${leak}). Question: ${question.slice(0, 120)}`);
-      return res.json({ answer: PRIVATE_REPLY, sources, model: LLM_MODEL, tools: toolsUsed });
+      return res.json({ answer: PRIVATE_REPLY, sources, model: chatModel(provider), tools: toolsUsed });
     }
     const answer = hidePromptWords(enforcePlanDeadlines(checked, timeline, completedTitles, question));
     if (signedIn) {
@@ -1208,7 +1276,7 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
         save.run(userId, "ai", answer, JSON.stringify(sources), "[]");
       })();
     }
-    res.json({ answer, sources, model: LLM_MODEL, tools: toolsUsed });
+    res.json({ answer, sources, model: chatModel(provider), tools: toolsUsed });
   } catch (err) {
     if (stopped.signal.aborted) return; // nobody is waiting for a reply
     res.status(502).json({ error: (err as Error).message });
@@ -1296,7 +1364,7 @@ app.post("/api/plan/feedback", async (req, res) => {
     : [];
   if (!completedTitle) return res.status(400).json({ error: "completedTitle is required." });
   if (!(await llmAvailable())) {
-    return res.status(503).json({ error: "The local AI model isn't reachable. Start Ollama." });
+    return res.status(503).json({ error: aiUnreachable() });
   }
 
   let chunks: RetrievedChunk[] = [];

@@ -14,7 +14,7 @@
 // says something different.
 
 import { addColumnIfMissing, db } from "./db.js";
-import { afterStudents, chat, embedMany, EXTRACT_MODEL, stripThinking } from "./llm.js";
+import { afterStudents, chat, EMBED_MODEL, embedMany, EXTRACT_MODEL, stripThinking } from "./llm.js";
 import { retrieve, RetrievedChunk } from "./knowledge.js";
 import { numbersSupported, quantities, Quantity } from "./grounding.js";
 
@@ -133,8 +133,10 @@ export function topicsIn(text: string): FactTopic[] {
 // fact to be required in the answer. Calibrated on a handful of questions: the
 // right facts scored 0.55-0.72, unrelated ones mostly below 0.50 — but meaning
 // alone misfires ("phone number" scored 0.61 against insurance), so the topic
-// keyword must match too.
-const FACT_MATCH = 0.55;
+// keyword must match too. qwen3-embedding (BFH) scores everything higher: on
+// 16 test questions, 0.65 kept all the right facts and fewer wrong ones than
+// bge-m3 at 0.55.
+const FACT_MATCH = EMBED_MODEL.startsWith("qwen3-embedding") ? 0.65 : 0.55;
 const questionVectors = new Map<string, number[]>();
 
 function cosine(a: number[], b: number[]): number {
@@ -153,7 +155,9 @@ export async function relevantFacts(question: string, facts: Fact[]): Promise<Fa
   const candidates = facts.filter((f) => topics.includes(f.topic));
   if (candidates.length === 0) return [];
   const missing = candidates.map((f) => f.question).filter((q) => !questionVectors.has(q));
-  const vectors = await embedMany([question, ...missing], "query");
+  // Question against question: both sides as plain text ("document"), since a
+  // search instruction on both made every pair look alike.
+  const vectors = await embedMany([question, ...missing], "document");
   missing.forEach((q, i) => questionVectors.set(q, vectors[i + 1]));
   return candidates.filter((f) => cosine(vectors[0], questionVectors.get(f.question)!) >= FACT_MATCH);
 }

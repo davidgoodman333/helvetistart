@@ -1,14 +1,24 @@
-# Builds HelvetiStart_Interviews.xlsx in the style of Flatty_Interviews.xlsx:
+# Builds the HelvetiStart interview workbooks in the style of Flatty_Interviews.xlsx:
 # Arial, navy header row, light-blue section rows, yellow answer cells with
 # dropdowns, grey "Feeds" column.
+#
+#   python build_interviews.py docs/interviews
+#
+# writes three workbooks, each with its empty template(s) and the filled-in
+# sessions (filled.py):
+#   students/HelvetiStart_Student_Interviews.xlsx   Guide, one template per group, E01 ...
+#   user-tests/HelvetiStart_User_Tests.xlsx         Guide, template, test materials, T05 ..., Findings
+#   experts/HelvetiStart_Expert_Interviews.xlsx     template, X01 ...
+# Participants are named by code only (E01, T05, X01), never by name.
 import math
+import os
 import sys
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
-OUT = sys.argv[1]
+OUT_DIR = sys.argv[1]
 
 NAVY = "FF1F3864"
 SECTION = "FFD9E1F2"
@@ -191,14 +201,14 @@ def text_for(value, group):
     return value[group] if isinstance(value, dict) else value
 
 
-def row_height(text, width_chars=68):
-    if not text:
-        return 30
-    lines = sum(max(1, math.ceil(len(part) / width_chars)) for part in str(text).split("\n"))
-    return max(30, 13 * lines + 6)
+def row_height(text, width_chars=68, answer=None):
+    def lines(value, width):
+        return sum(max(1, math.ceil(len(part) / width)) for part in str(value).split("\n")) if value not in (None, "") else 1
+    n = max(lines(text, width_chars), lines(answer, 64))
+    return max(30, 13 * n + 6)
 
 
-def setup_sheet(ws, title, subtitle):
+def setup_sheet(ws, title, subtitle, header_line="Code / date / interviewer:"):
     ws.column_dimensions["A"].width = 5
     ws.column_dimensions["B"].width = 62
     ws.column_dimensions["C"].width = 60
@@ -208,7 +218,7 @@ def setup_sheet(ws, title, subtitle):
     ws.row_dimensions[1].height = 18
     ws["A2"] = subtitle
     ws["A2"].font = font(color=GREY)
-    ws["A3"] = "Code / date / interviewer:"
+    ws["A3"] = header_line
     ws["A3"].font = font(bold=True)
     for col, label in zip("ABCD", ["#", "Question / item", "Answer", "Feeds"]):
         cell = ws[f"{col}5"]
@@ -227,10 +237,11 @@ def setup_sheet(ws, title, subtitle):
 class Writer:
     """Writes rows in the template's style and collects dropdown validations."""
 
-    def __init__(self, ws):
+    def __init__(self, ws, answers=None):
         self.ws = ws
         self.row = 6
         self.validations = {}
+        self.answers = answers or {}  # filled-in sheets: key -> answer
 
     def section(self, text):
         cell = self.ws.cell(self.row, 1, text)
@@ -239,8 +250,9 @@ class Writer:
             self.ws.cell(self.row, col).fill = PatternFill("solid", fgColor=SECTION)
         self.row += 1
 
-    def line(self, number, text, feeds=None, validation=None, answer=True, own=False, bold=False, grey=False):
+    def line(self, number, text, feeds=None, validation=None, answer=True, own=False, bold=False, grey=False, key=None):
         ws, r = self.ws, self.row
+        value = self.answers.get(key) if key is not None else None
         if number is not None:
             c = ws.cell(r, 1, number)
             c.font = font(bold=own, color=ORANGE if own else None)
@@ -249,7 +261,8 @@ class Writer:
         b.font = font(bold=bold, color=GREY if grey else None)
         b.alignment = TOP
         if answer:
-            c = ws.cell(r, 3)
+            c = ws.cell(r, 3, value)
+            c.font = font()
             c.fill = PatternFill("solid", fgColor=ANSWER)
             c.border = BOX
             c.alignment = TOP
@@ -259,7 +272,7 @@ class Writer:
             d.alignment = TOP
         if validation:
             self.validations.setdefault(validation, []).append(f"C{r}")
-        ws.row_dimensions[r].height = row_height(text)
+        ws.row_dimensions[r].height = row_height(text, answer=value)
         self.row += 1
         return r
 
@@ -288,16 +301,21 @@ class Writer:
             self.ws.add_data_validation(dv)
 
 
-def interview_sheet(wb, group):
+def interview_sheet(wb, group, session=None):
+    """The group's template, or (with a session from filled.py) a filled-in copy named after its code."""
     name = GROUPS[group]
-    ws = wb.create_sheet(f"{name} TEMPLATE")
-    setup_sheet(
-        ws,
-        f"Student interview ({name}): {group}__",
-        f"Duplicate this sheet and rename it to the code ({group}01, {group}02, ...). Do not show or describe HelvetiStart. "
-        "An orange number means the question is asked only in this group's template, or worded for this group.",
-    )
-    w = Writer(ws)
+    if session:
+        ws = wb.create_sheet(session["code"])
+        setup_sheet(ws, f"Student interview ({name}): {session['code']}", session["note"], session["header"])
+    else:
+        ws = wb.create_sheet(f"{name} TEMPLATE")
+        setup_sheet(
+            ws,
+            f"Student interview ({name}): {group}__",
+            f"Duplicate this sheet and rename it to the code ({group}01, {group}02, ...). Do not show or describe HelvetiStart. "
+            "An orange number means the question is asked only in this group's template, or worded for this group.",
+        )
+    w = Writer(ws, session["answers"] if session else None)
     number = 0
     for kind, text, feeds, groups, validation in INTERVIEW:
         if group not in groups:
@@ -310,34 +328,39 @@ def interview_sheet(wb, group):
             w.section(text)
         elif kind == "q":
             number += 1
-            w.line(number, text, feeds, validation, own=own)
+            w.line(number, text, feeds, validation, own=own, key=number)
         else:
-            w.line(None, text, feeds, validation)
+            w.line(None, text, feeds, validation, key=text)
     w.finish()
     return ws
 
 
-def user_test_sheet(wb):
-    ws = wb.create_sheet("User test TEMPLATE")
-    setup_sheet(
-        ws,
-        "HelvetiStart user test: T__",
-        "Duplicate this sheet and rename it to the code (T01, T02, ...). Separate session, after the interviews. "
-        "Use the participant's own situation, or the scenario card for their group (Test materials).",
-    )
-    w = Writer(ws)
+def user_test_sheet(wb, session=None):
+    """The user-test template, or (with a session from filled.py) a filled-in copy named after its code."""
+    if session:
+        ws = wb.create_sheet(session["code"])
+        setup_sheet(ws, f"HelvetiStart user test: {session['code']}", session["note"], session["header"])
+    else:
+        ws = wb.create_sheet("User test TEMPLATE")
+        setup_sheet(
+            ws,
+            "HelvetiStart user test: T__",
+            "Duplicate this sheet and rename it to the code (T01, T02, ...). Separate session, after the interviews. "
+            "Use the participant's own situation, or the scenario card for their group (Test materials).",
+        )
+    w = Writer(ws, session["answers"] if session else None)
     w.section("Before: consent, HelvetiStart running (backend and Ollama on), fresh test account, sample letter saved on the desktop")
-    w.line(None, "Interview code of this student, if they were interviewed (e.g. N03)", "Links to the interviews")
-    w.line(None, "Group", "Group comparison", '"EU West,EU East,Non-EU"')
-    w.line(None, "Consent for anonymous use given?", "Ethics", YESNO)
+    w.line(None, "Interview code of this student, if they were interviewed (e.g. N03)", "Links to the interviews", key="interview")
+    w.line(None, "Group", "Group comparison", '"EU West,EU East,Non-EU"', key="group")
+    w.line(None, "Consent for anonymous use given?", "Ethics", YESNO, key="consent")
     w.line(None, "Say: 'We test the app, not you. Please think aloud. I will only help if you are stuck for a minute.'", answer=False, grey=True)
 
     w.section("1. Tasks (15 min). Note whether they managed and where they got stuck. Time is not measured.")
-    for task, check in TASKS:
-        w.line(None, task, "Task success", '"Done alone,Done with help,Not done"')
+    for i, (task, check) in enumerate(TASKS, 1):
+        w.line(None, task, "Task success", '"Done alone,Done with help,Not done"', key=f"task{i}")
         if check:
-            w.line(None, check, "Correctness", YESNO)
-        w.line(None, "Where did they get stuck? What did they say?", "Usability problems")
+            w.line(None, check, "Correctness", YESNO, key=f"check{i}")
+        w.line(None, "Where did they get stuck? What did they say?", "Usability problems", key=f"stuck{i}")
 
     w.section("2. Trust (2 min). Student fills in: 1 = strongly disagree, 5 = strongly agree.")
     w.line(None, "Ask A during task 4, before they open the sources; ask B right after they opened them. Ask C to E after the tasks.", answer=False, grey=True)
@@ -349,8 +372,8 @@ def user_test_sheet(wb):
         ("E", "'I would be comfortable uploading my real official letters to HelvetiStart.'", "Privacy"),
     ]
     for code, text, feeds in trust:
-        w.line(code, text, feeds, "1-5")
-    w.line(None, "What made you trust it more or less?", "Trust, discussion")
+        w.line(code, text, feeds, "1-5", key=code)
+    w.line(None, "What made you trust it more or less?", "Trust, discussion", key="trust_why")
 
     w.section("3. System Usability Scale (SUS). Student fills in: 1 = strongly disagree, 5 = strongly agree.")
     sus = [
@@ -367,7 +390,7 @@ def user_test_sheet(wb):
     ]
     first = w.row
     for i, text in enumerate(sus, 1):
-        w.line(i, text, "SUS", "1-5")
+        w.line(i, text, "SUS", "1-5", key=f"sus{i}")
     r = list(range(first, first + 10))
     odd = "+".join(f"(C{r[i]}-1)" for i in range(0, 10, 2))
     even = "+".join(f"(5-C{r[i]})" for i in range(1, 10, 2))
@@ -389,27 +412,27 @@ def user_test_sheet(wb):
     ]
     rows = {}
     for code, text, feeds in tam:
-        rows[code] = w.line(code, text, feeds, "1-5")
+        rows[code] = w.line(code, text, feeds, "1-5", key=code)
     w.formula("Perceived usefulness (mean)", f'=IF(COUNT(C{rows["PU1"]}:C{rows["PU3"]})<3,"",AVERAGE(C{rows["PU1"]}:C{rows["PU3"]}))', "0.00")
     w.formula("Perceived ease of use (mean)", f'=IF(COUNT(C{rows["EU1"]}:C{rows["EU3"]})<3,"",AVERAGE(C{rows["EU1"]}:C{rows["EU3"]}))', "0.00")
     w.formula("Intention to use (mean)", f'=IF(COUNT(C{rows["IU1"]}:C{rows["IU2"]})<2,"",AVERAGE(C{rows["IU1"]}:C{rows["IU2"]}))', "0.00")
 
     w.section("5. Problem and solution fit. 'Does HelvetiStart help with this?'")
-    for card in CARDS_FIT:
-        w.line(None, card, "Pain point ranking", '"Yes,Partly,No,Not a problem for me"')
+    for i, card in enumerate(CARDS_FIT, 1):
+        w.line(None, card, "Pain point ranking", '"Yes,Partly,No,Not a problem for me"', key=f"fit{i}")
 
     w.section("6. Open questions (3 min)")
     for i, text in enumerate(["What was confusing?", "What would you change first?", "What is missing?", "Anything else?"], 1):
-        w.line(i, text, "Usability, iteration" if i < 4 else None)
+        w.line(i, text, "Usability, iteration" if i < 4 else None, key=f"open{i}")
 
     w.section("After the session")
-    w.line(None, "Best quote (word for word)", "Quotes")
-    w.line(None, "Problems found and the change we will make", "Development")
+    w.line(None, "Best quote (word for word)", "Quotes", key="quote")
+    w.line(None, "Problems found and the change we will make", "Development", key="problems")
     w.finish()
     return ws
 
 
-def guide_sheet(wb, interview_sheets):
+def guide_sheet(wb, interview_sheets, filled=()):
     ws = wb.active
     ws.title = "Guide"
     ws.column_dimensions["A"].width = 30
@@ -500,7 +523,7 @@ def guide_sheet(wb, interview_sheets):
         "The Feeds column says which analysis the answer is for (see the key below). Do not change it.",
         "An orange number marks a question asked only in that group's template, or worded differently for that group.",
         "Do not show or describe HelvetiStart during the interview. Show the eight cards only in section 11.",
-        "User tests: note whether the task was done alone, with help or not at all, and where they got stuck. Time is not measured.",
+        "User tests and the expert interviews have their own workbooks (../user-tests, ../experts).",
     ]
     for line in howto:
         put(r, 1, f"• {line}")
@@ -544,22 +567,15 @@ def guide_sheet(wb, interview_sheets):
         r += 1
     r += 1
 
-    section(r, "Ideas for more user-test tasks (swap one in for variety, or use in a second round)"); r += 1
-    ideas = [
-        "Find a step you are already late for. What does the app tell you to do?",
-        "Show me only the BFH steps. How many are done?",
-        "Find out how HelvetiStart checks its information.",
-        "Ask a follow-up to your first question: 'Where can I check that?'",
-        "Share a photo of a letter in the chat (not only a file). Does it read it correctly?",
-        "Ask about something the app can't know (e.g. a rule for another canton). Does it say so?",
-        "Use the app on your phone: find your next step and open it.",
-        "Close the app and open it again. Is everything still there (plan, done steps, documents)?",
-        "Draft an e-mail to an office for one step and say whether you would send it.",
-    ]
-    for idea in ideas:
-        put(r, 1, f"• {idea}")
-        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=5)
+    if filled:
+        section(r, "Filled-in interviews"); r += 1
+        header(r, ["Sheet", "Group", "Date", "Note", ""]); r += 1
+        for sheet, group, date, note_text in filled:
+            for i, v in enumerate((sheet, group, date, note_text), 1):
+                put(r, i, v, box=True)
+            r += 1
         r += 1
+
     ws.freeze_panes = "A2"
     ws.page_setup.orientation = "landscape"
     ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -627,14 +643,231 @@ def materials_sheet(wb):
     ws.page_setup.fitToHeight = 0
 
 
+# ---------------------------------------------------------------------------
+# Expert interview (BFH International Office coordinators). Made from the
+# questions of the first expert interview (20 November 2026).
+# ---------------------------------------------------------------------------
+EXPERT = [
+    ("section", "Before: consent to record and to use the answers (by role, not by name)", None),
+    ("item", "Consent to recording and anonymous use given?", "Ethics"),
+    ("item", "Participants and their roles (no names in notes or the report)", "Sample"),
+
+    ("section", "1. Role and context (5 min)", None),
+    ("q", "What is your role, and which incoming students do you look after?", "Sample, scope"),
+    ("q", "Roughly how many incoming students do you have per semester? How many are from the EU or EFTA, and how many from elsewhere?", "Sample, group sizes"),
+
+    ("section", "2. Workload (5 min)", None),
+    ("q", "How much of your time goes into answering students' e-mails and preparing information? When in the year is it highest?", "Problem size, value for the office"),
+    ("q", "How long does it take to get one student through the whole process, from nomination to the start of studies?", "Problem size, plan timeline"),
+
+    ("section", "3. Students' questions and mistakes (8 min)", None),
+    ("q", "Which questions do students ask most often, before and after they arrive?", "Assistant topics, knowledge base"),
+    ("q", "What do students most often do wrong, too late, or miss?", "Late-step warnings, plan order"),
+    ("q", "Does it happen that a student can't come, or arrives late, because of the visa or another step? Which students?", "Late-step warnings (non-EU)"),
+
+    ("section", "4. Process, deadlines and tools (12 min)", None),
+    ("q", "Which tools and channels do you use to inform students (handbook, fact sheets, e-mails, Moodle, websites, sessions)?", "Sources, knowledge base"),
+    ("q", "What are the main steps from the acceptance letter to the start of studies, in order?", "Plan order, journey map"),
+    ("q", "Which deadlines matter most?", "Deadlines, BFH calendar"),
+    ("q", "How does the journey differ between exchange, double degree and regular (full-degree) students?", "Plan rules (degree type)"),
+    ("q", "What differs most between EU/EFTA and non-EU students (visa, work, insurance, registration)?", "Plan rules (citizenship)"),
+    ("q", "Which rules apply to students who work (hours, waiting period)? What happens if they work more?", "Work rules"),
+    ("q", "Where do students register on arrival, and whom do they inform about changes?", "Registration step"),
+
+    ("section", "5. Onboarding questions for the app (5 min)", None),
+    ("q", "Which questions (at most five) would you ask a student to work out which path applies to them?", "Onboarding questions"),
+    ("q", "When do students get their SWITCH edu-ID and BFH e-mail? Could they sign in to the app with it?", "Login"),
+
+    ("section", "6. Demo feedback (12 min). Show HelvetiStart with a sample student.", None),
+    ("q", "Would an app like this reduce your e-mail workload? Why or why not?", "Value for the office"),
+    ("q", "First impression: what is useful, and what is missing?", "Solution fit"),
+    ("q", "Is anything in the demo plan wrong, missing, or in the wrong order?", "Plan correctness"),
+    ("q", "Are there smaller steps worth adding (e.g. a Swiss phone number, Twint)?", "Plan steps"),
+    ("q", "Should BFH steps (IS-Academia, modules, Learning Agreement) have their own section?", "Plan structure"),
+
+    ("section", "7. Keeping the information correct (5 min)", None),
+    ("q", "How often, and when, do you update your information? Where do the changes come from?", "Source updates"),
+    ("q", "Could you share updates with us, so the app stays in line with your material?", "Partnership, source updates"),
+    ("q", "What worries you about an app like this (accuracy, liability, one more tool for students)?", "Risks, trust"),
+
+    ("section", "8. Close (3 min)", None),
+    ("q", "Anything else we should know? Which material can you share (handbook, student journey, Moodle page)?", "Sources, knowledge base"),
+
+    ("section", "After the session", None),
+    ("item", "Best quote (word for word)", "Quotes"),
+    ("item", "Surprises / things we did not expect", "Discussion"),
+    ("item", "Changes to HelvetiStart, and their status", "Development"),
+]
+
+
+def expert_sheet(wb, session=None):
+    """The expert-interview template, or (with a session from filled.py) a filled-in copy."""
+    if session:
+        ws = wb.create_sheet(session["code"])
+        setup_sheet(ws, f"Expert interview: {session['code']}", session["note"], session["header"])
+    else:
+        ws = wb.create_sheet("Expert TEMPLATE")
+        setup_sheet(
+            ws,
+            "Expert interview (BFH International Office): X__",
+            "Duplicate this sheet and rename it to the code (X01, X02, ...). About 55 minutes. Ask sections 1 to 5 before showing "
+            "HelvetiStart, then show it with a sample student (section 6). Refer to people by role, not by name.",
+        )
+    w = Writer(ws, session["answers"] if session else None)
+    number = 0
+    for kind, text, feeds in EXPERT:
+        if kind == "section":
+            w.section(text)
+        elif kind == "q":
+            number += 1
+            w.line(number, text, feeds, key=number)
+        else:
+            w.line(None, text, feeds, key=text)
+    w.finish()
+    return ws
+
+
+def findings_sheet(wb, findings):
+    """What the user tests found, and what we change: one row per problem."""
+    ws = wb.create_sheet("Findings")
+    widths = {"A": 5, "B": 46, "C": 40, "D": 11, "E": 46, "F": 14}
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+    ws["A1"] = "User test findings"
+    ws["A1"].font = font(size=14, bold=True)
+    ws["A2"] = ("One row per problem seen in the sessions. Evidence: participant and transcript time. Severity: High = wrong "
+                "information or a task blocked; Medium = slowed down or lowered trust; Low = cosmetic.")
+    ws["A2"].font = font(color=GREY)
+    labels = ["#", "Finding", "Evidence", "Severity", "Change we will make", "Status"]
+    for i, label in enumerate(labels, 1):
+        c = ws.cell(4, i, label)
+        c.font = font(bold=True, color="FFFFFFFF")
+        c.fill = PatternFill("solid", fgColor=NAVY)
+        c.alignment = TOP
+        c.border = BOX
+    severity = DataValidation(type="list", formula1='"High,Medium,Low"', allow_blank=True)
+    status = DataValidation(type="list", formula1='"Open,In progress,Done,Won\'t do"', allow_blank=True)
+    ws.add_data_validation(severity)
+    ws.add_data_validation(status)
+    r = 5
+    for n, (finding, evidence, level, change, state) in enumerate(findings, 1):
+        for col, value in enumerate((n, finding, evidence, level, change, state), 1):
+            c = ws.cell(r, col, value)
+            c.font = font(bold=(col == 4 and level == "High"))
+            c.alignment = TOP
+            c.border = BOX
+        severity.add(f"D{r}")
+        status.add(f"F{r}")
+        ws.row_dimensions[r].height = row_height(max((finding, change), key=len), 44)
+        r += 1
+    r += 1
+    ws.cell(r, 2, "High").font = font(bold=True)
+    ws.cell(r, 3, f'=COUNTIF(D5:D{r - 2},"High")').font = font(bold=True)
+    for label, offset in (("Medium", 1), ("Low", 2), ("Open", 3)):
+        ws.cell(r + offset, 2, label).font = font(bold=True)
+        column = "F" if label == "Open" else "D"
+        ws.cell(r + offset, 3, f'=COUNTIF({column}5:{column}{r - 2},"{label}")').font = font(bold=True)
+    for row in range(r, r + 4):
+        ws.cell(row, 3).fill = PatternFill("solid", fgColor=RESULT)
+        ws.cell(row, 3).border = BOX
+    ws.freeze_panes = "A5"
+    ws.page_setup.orientation = "landscape"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+
+
+def simple_guide(wb, title, lines, sheets):
+    """A short first sheet: what the workbook holds and how to fill it in."""
+    ws = wb.active
+    ws.title = "Guide"
+    ws.column_dimensions["A"].width = 120
+    ws["A1"] = title
+    ws["A1"].font = font(size=14, bold=True)
+    r = 3
+    for line in lines:
+        c = ws.cell(r, 1, line)
+        c.font = font(bold=line.endswith(":"))
+        c.alignment = TOP
+        r += 1
+    r += 1
+    ws.cell(r, 1, "Sheets:").font = font(bold=True)
+    r += 1
+    for name, about in sheets:
+        ws.cell(r, 1, f"• {name}: {about}").font = font()
+        r += 1
+
+
+def save(wb, folder, name):
+    os.makedirs(os.path.join(OUT_DIR, folder), exist_ok=True)
+    path = os.path.join(OUT_DIR, folder, name)
+    wb.save(path)
+    print("saved", path)
+
+
 def main():
+    import filled
+
+    # Students
     wb = Workbook()
     sheets = [interview_sheet(wb, g) for g in ("W", "E", "N")]
+    for session in filled.STUDENT_INTERVIEWS:
+        interview_sheet(wb, session["group"], session)
+    guide_sheet(wb, sheets, [(s["code"], GROUPS[s["group"]], s["date"], s["summary"]) for s in filled.STUDENT_INTERVIEWS])
+    save(wb, "students", "HelvetiStart_Student_Interviews.xlsx")
+
+    # User tests
+    wb = Workbook()
+    simple_guide(
+        wb,
+        "HelvetiStart user tests: how to use this workbook",
+        [
+            "A separate session after the interviews, about 30 minutes: six tasks with think-aloud, then the questionnaire.",
+            "Duplicate 'User test TEMPLATE' for each participant and rename it to the code (T01, T02, ...), the participant number the app shows.",
+            "Write only in the yellow cells. Note whether each task was done alone, with help or not at all, and where they got stuck. Time is not measured.",
+            "The questionnaire (SUS, TAM, trust, problem fit) is also in the app behind 'Feedback'. Don't ask the trust questions out loud as well; "
+            "if you did, note both and use the spoken answer.",
+            "Freeze the app version before a session: no pushes or restarts while someone is testing.",
+            "Every problem seen goes into 'Findings', with the participant code and transcript time.",
+            "",
+            "Ideas for more tasks (swap one in for variety, or use in a second round):",
+            "• Find a step you are already late for. What does the app tell you to do?",
+            "• Show me only the BFH steps. How many are done?",
+            "• Find out how HelvetiStart checks its information.",
+            "• Ask a follow-up to your first question: 'Where can I check that?'",
+            "• Share a photo of a letter in the chat (not only a file). Does it read it correctly?",
+            "• Ask about something the app can't know (e.g. a rule for another canton). Does it say so?",
+            "• Use the app on your phone: find your next step and open it.",
+            "• Close the app and open it again. Is everything still there (plan, done steps, documents)?",
+        ],
+        [("User test TEMPLATE", "the empty session sheet"), ("Test materials", "scenario cards and the sample letter")]
+        + [(s["code"], s["summary"]) for s in filled.USER_TESTS]
+        + [("Findings", "the problems found, and the changes we make")],
+    )
     user_test_sheet(wb)
     materials_sheet(wb)
-    guide_sheet(wb, sheets)  # uses the active (first) sheet
-    wb.save(OUT)
-    print("saved", OUT)
+    for session in filled.USER_TESTS:
+        user_test_sheet(wb, session)
+    findings_sheet(wb, filled.FINDINGS)
+    save(wb, "user-tests", "HelvetiStart_User_Tests.xlsx")
+
+    # Experts
+    wb = Workbook()
+    simple_guide(
+        wb,
+        "HelvetiStart expert interviews: how to use this workbook",
+        [
+            "Interviews with the people who guide incoming students (BFH International Office), about 55 minutes.",
+            "Duplicate 'Expert TEMPLATE' for each interview and rename it to the code (X01, X02, ...). Refer to people by role, not by name.",
+            "Sections 1 to 5 come before you show HelvetiStart; section 6 is feedback on a demo with a sample student.",
+            "Answers are summaries with the transcript time [mm:ss]; text in single quotes is word for word.",
+        ],
+        [("Expert TEMPLATE", "the empty interview sheet")] + [(s["code"], s["summary"]) for s in filled.EXPERT_INTERVIEWS],
+    )
+    expert_sheet(wb)
+    for session in filled.EXPERT_INTERVIEWS:
+        expert_sheet(wb, session)
+    save(wb, "experts", "HelvetiStart_Expert_Interviews.xlsx")
 
 
 main()

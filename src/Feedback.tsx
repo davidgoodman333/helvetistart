@@ -3,7 +3,7 @@ import CloseButton from "./CloseButton";
 import { FeedbackAnswers, sendFeedback, Tester } from "./api";
 
 // The user test's questionnaire, as in Flatty, shaped by the "User test TEMPLATE"
-// sheet of HelvetiStart_Interviews.xlsx, in plain language. The item ids are the
+// sheet of docs/interviews/user-tests/HelvetiStart_User_Tests.xlsx, in plain language. The item ids are the
 // ones server/src/user_test.ts checks and scores: change the wording here, keep the ids.
 type Item = { id: string; text: string };
 const AGREE: [number, string][] = [

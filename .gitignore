@@ -36,3 +36,7 @@ interview-request-email.txt
 # server/src/tester_codes.ts): they stay on the machine that runs the backend
 server/site_password.txt
 server/tester_codes.txt
+
+# Python bytecode (docs/interviews) and Office lock files of open workbooks
+__pycache__/
+~$*

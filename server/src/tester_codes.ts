@@ -10,7 +10,7 @@
 // Every time a code is entered, the tester gets the next participant number
 // (T01, T02, ...), so the answers of different testers stay apart. It is shown
 // in the app and in the questionnaire, so the moderator can note it next to the
-// session notes (the "User test TEMPLATE" sheet in HelvetiStart_Interviews.xlsx).
+// session notes (the "User test TEMPLATE" sheet in docs/interviews/user-tests/HelvetiStart_User_Tests.xlsx).
 //
 // The codes live in server/tester_codes.txt, one per line, which git ignores
 // like the password file. The letter O counts as the digit 0, so "SOW" and

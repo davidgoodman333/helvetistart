@@ -92,8 +92,8 @@ export default function HowItWorks({
   const m = info?.models;
   const k = info?.knowledge;
   const approved = info?.facts.filter((f) => f.status === "approved").length ?? 0;
-  const local = m?.provider !== "bfh";
-  const here = local ? "HelvetiStart’s server" : "BFH’s servers";
+  // Where the AI runs: always this server (BFH only answers chat option B, below).
+  const here = "HelvetiStart’s server";
   const n = (value: number | undefined) => (value === undefined ? "…" : value.toLocaleString("en-GB"));
 
   const steps: Step[] = [
@@ -462,7 +462,7 @@ export default function HowItWorks({
 
       <footer className="how-footer">
         <p>
-          HelvetiStart · Bern · Models on {local ? "the developer’s server" : "BFH’s servers"}
+          HelvetiStart · Bern · Models on the developer’s server
           {m?.chatBfh ? ", and on BFH’s server for chat questions you send there" : ""}.
         </p>
         {!embedded && <a href={HOME}>Back to HelvetiStart</a>}

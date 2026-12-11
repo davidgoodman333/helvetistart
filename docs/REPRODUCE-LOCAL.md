@@ -356,3 +356,30 @@ Start with [the runbook's troubleshooting section](../deploy/README.md#troublesh
 - **`kb/status` says `ready: false`:** no ingest yet. Run section 6. After changing `EMBED_MODEL`, ingest again.
 - **The Funnel stays off after `live:start`:** there is no `server/site_password.txt`. The script refuses to go public without a gate.
 - **Port 3001 is in use:** another backend is running (for example `npm run dev` in `server/`). Stop it, or use `API_PORT`.
+
+## 13. Optional: BFH's model in the chat ✅ re-run 11 Dec 2026
+
+Everything above stays as it is. This adds a second choice in the chat: **A**, the local model (the default), or **B**, a larger model on BFH's inference service. Plans, documents and search still run in Ollama.
+
+**B is not yet safe for personal data.** With B, the question, the last few messages, the profile (without the name) and the passages, also from attached documents, go to BFH. AHV numbers are removed first.
+
+1. Get a key at [access.mlmp.ti.bfh.ch](https://access.mlmp.ti.bfh.ch) with your Switch edu-ID. It is shown once and expires after 90 days.
+2. Put it in `server/.env` (git-ignored; never commit it). For the live copy: `~/helvetistart-live/server/.env`.
+   ```bash
+   BFH_API_KEY=<your key>
+   ```
+3. Restart the backend (live copy: `npm run live:restart`).
+
+Other BFH settings are optional; see `server/.env.example`.
+
+| Check | Expected |
+|---|---|
+| The chat | An A / B model button at the top |
+| A question with B | An answer with numbered sources |
+| *How HelvetiStart works* | Option B names the model (`qwen3.8-27b`) |
+
+✅ re-run 11 Dec 2026 on port 3199, with an existing key: option B answered with numbered sources from `qwen3.8-27b`. ⏸ Not re-run on the live copy.
+
+- **Not pinned.** BFH can update its models; there is no digest to check as for Ollama.
+- **Limits per key:** 2 requests at a time, 60 a minute. The backend waits and retries.
+- **"BFH's AI service isn't reachable right now":** the key is wrong or has expired. Get a new one and restart.

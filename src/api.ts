@@ -120,13 +120,11 @@ export async function saveProfile(userId: number, profile: ApiProfile): Promise<
 /** Someone in the user test: participant number, group (W, E, N) and the anonymous account they use. */
 export type Tester = { id: string; group: "W" | "E" | "N"; email: string };
 /** userId: the student logged in on this device (null: nobody; undefined: unknown, the backend didn't answer). */
-/** ai: where the AI runs, BFH's servers or this computer (shown in the privacy notes). */
 export type SiteSession = {
   gate: boolean;
   developer: boolean;
   tester: Tester | null;
   userId?: number | null;
-  ai?: "bfh" | "local";
   /** The chat models the student can choose between: bfh is null when BFH isn't set up. */
   chatModels?: { local: string; bfh: string | null };
 };
@@ -415,12 +413,11 @@ export async function askAssistant(
 /** What the "How HelvetiStart works" page shows, read live from the server. */
 export type Transparency = {
   models: {
-    provider: "local" | "bfh";
     text: string;
     vision: string;
     embed: string;
     extract: string;
-    chatLocal: string | null;
+    chatLocal: string;
     chatBfh: string | null;
   };
   knowledge: {

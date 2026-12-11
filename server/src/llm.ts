@@ -3,64 +3,43 @@ import { totalmem } from "node:os";
 
 // Thin client for the language models. Two providers:
 // - "ollama": a local Ollama server on the developer's server (this machine,
-//   http://localhost:11434). Nothing leaves it.
-// - "bfh": BFH's inference service (MLMP, OpenAI-compatible). Requests leave
-//   this machine for BFH's servers; not yet cleared for personal data.
-// LLM_PROVIDER picks the one for everything a student doesn't choose: plan
-// steps, reading uploaded documents, key facts and search (default: ollama).
-// In the chat the student picks per question; BFH is offered when
-// BFH_API_KEY is set. Every model call in the app goes through this file.
+//   http://localhost:11434). Nothing leaves it. It does everything: plan steps,
+//   reading uploaded documents, key facts, search and the chat.
+// - "bfh": BFH's inference service (MLMP, OpenAI-compatible), only as a second
+//   choice in the chat (option B), offered when BFH_API_KEY is set. Requests
+//   leave this machine for BFH's servers; not yet cleared for personal data.
+// Every model call in the app goes through this file.
 
 export type Provider = "bfh" | "ollama";
 const BFH_KEY = process.env.BFH_API_KEY ?? "";
 /** BFH can be used (in the chat, when the student chooses it). */
 export const BFH_ENABLED = BFH_KEY.length > 0;
-export const PROVIDER: Provider = process.env.LLM_PROVIDER === "bfh" ? "bfh" : "ollama";
-const BFH = PROVIDER === "bfh";
-if (BFH && !BFH_ENABLED) {
-  throw new Error("LLM_PROVIDER=bfh needs BFH_API_KEY in server/.env (see .env.example).");
-}
 // The proxy works from anywhere, without the BFH VPN.
 const BFH_URL = process.env.BFH_URL ?? "https://inference.proxy.ti.bfh.ch/v1";
 const OLLAMA_URL = process.env.OLLAMA_URL ?? "http://localhost:11434";
 
-// Each provider has its own model names, so each has its own settings.
-const OLLAMA_TEXT = process.env.OLLAMA_MODEL ?? "qwen3:8b";
-const BFH_TEXT = process.env.BFH_MODEL ?? "qwen3.8-flash-next";
-const MODELS: Record<Provider, { text: string; chat: string; extract: string; embed: string; vision: string }> = {
-  ollama: {
-    text: OLLAMA_TEXT,
-    chat: OLLAMA_TEXT,
-    // Key facts at ingest. Ingest runs rarely, so a larger, slower model is
-    // affordable here (e.g. EXTRACT_MODEL=qwen3:14b).
-    extract: process.env.EXTRACT_MODEL ?? OLLAMA_TEXT,
-    // bge-m3 is multilingual: English questions match the German Bern pages and forms.
-    embed: process.env.EMBED_MODEL ?? "bge-m3",
-    vision: process.env.VISION_MODEL ?? "qwen3-vl:8b",
-  },
-  bfh: {
-    // Short text written from given sources: the fast qwen3.8-flash-next does it well.
-    text: BFH_TEXT,
-    // The chat answers open questions and decides which tools to use: there
-    // the stronger qwen3.8-27b is worth its slower answers (about 20 tokens a second).
-    chat: process.env.BFH_CHAT_MODEL ?? "qwen3.8-27b",
-    extract: process.env.BFH_EXTRACT_MODEL ?? BFH_TEXT,
-    embed: process.env.BFH_EMBED_MODEL ?? "qwen3-embedding",
-    vision: process.env.BFH_VISION_MODEL ?? BFH_TEXT,
-  },
-};
-
-// The models for the work LLM_PROVIDER does.
-export const LLM_MODEL = MODELS[PROVIDER].text;
-export const EXTRACT_MODEL = MODELS[PROVIDER].extract;
+// The local models (Ollama).
+export const LLM_MODEL = process.env.OLLAMA_MODEL ?? "qwen3:8b";
+// Key facts at ingest. Ingest runs rarely, so a larger, slower model is
+// affordable here (e.g. EXTRACT_MODEL=qwen3:14b).
+export const EXTRACT_MODEL = process.env.EXTRACT_MODEL ?? LLM_MODEL;
+// bge-m3 is multilingual: English questions match the German Bern pages and forms.
 // Changing it needs a re-ingest; chunks from another model are ignored until then.
-export const EMBED_MODEL = MODELS[PROVIDER].embed;
+export const EMBED_MODEL = process.env.EMBED_MODEL ?? "bge-m3";
 // Vision model that reads photos and screenshots of documents the student uploads.
-export const VISION_MODEL = MODELS[PROVIDER].vision;
+export const VISION_MODEL = process.env.VISION_MODEL ?? "qwen3-vl:8b";
+
+// The chat model of each provider. On BFH the chat answers open questions and
+// decides which tools to use: there the stronger qwen3.8-27b is worth its
+// slower answers (about 20 tokens a second).
+const CHAT_MODELS: Record<Provider, string> = {
+  ollama: LLM_MODEL,
+  bfh: process.env.BFH_CHAT_MODEL ?? "qwen3.8-27b",
+};
 
 /** The chat model of each provider (the student picks the provider in the chat). */
 export function chatModel(provider: Provider): string {
-  return MODELS[provider].chat;
+  return CHAT_MODELS[provider];
 }
 
 // How long Ollama keeps a model in memory after a request. Loading one takes
@@ -68,7 +47,7 @@ export function chatModel(provider: Provider): string {
 const KEEP_ALIVE = process.env.OLLAMA_KEEP_ALIVE ?? "30m";
 
 /** For error messages shown to students when the model can't be reached. */
-export function aiUnreachable(provider: Provider = PROVIDER): string {
+export function aiUnreachable(provider: Provider = "ollama"): string {
   return provider === "bfh"
     ? "BFH's AI service isn't reachable right now. Please try again in a moment."
     : "The AI model on the developer's server isn't reachable. Start Ollama.";
@@ -136,7 +115,7 @@ export async function afterStudents(): Promise<void> {
 let bfhAvailable: { ok: boolean; at: number } | null = null;
 
 /** Is the model server reachable? */
-export async function llmAvailable(provider: Provider = PROVIDER): Promise<boolean> {
+export async function llmAvailable(provider: Provider = "ollama"): Promise<boolean> {
   if (provider === "bfh") {
     // BFH counts every request against the key's limit (60 a minute), and this
     // is asked before most model calls: remember the answer for a while.
@@ -190,7 +169,7 @@ type ChatOptions = {
     tools?: ToolSpec[];
     /** Aborting it stops the model mid-answer (the server stops when the request is dropped). */
     signal?: AbortSignal;
-    /** Who answers (default: LLM_PROVIDER). `model` must then be one of its models. */
+    /** Who answers (default: the local model). `model` must then be one of its models. */
     provider?: Provider;
 };
 
@@ -207,7 +186,7 @@ export async function chatTurn(
   messages: ChatMessage[],
   opts: ChatOptions = {},
 ): Promise<{ content: string; toolCalls: ToolCall[] }> {
-  return (opts.provider ?? PROVIDER) === "bfh" ? bfhChatTurn(messages, opts) : ollamaChatTurn(messages, opts);
+  return opts.provider === "bfh" ? bfhChatTurn(messages, opts) : ollamaChatTurn(messages, opts);
 }
 
 async function ollamaChatTurn(
@@ -219,7 +198,7 @@ async function ollamaChatTurn(
     headers: { "Content-Type": "application/json" },
     signal: opts.signal,
     body: JSON.stringify({
-      model: opts.model ?? MODELS.ollama.text,
+      model: opts.model ?? LLM_MODEL,
       messages,
       // Streamed, so the response starts at once: Node's fetch gives up after
       // 5 minutes without one, which long reasoning passes exceeded.
@@ -408,7 +387,7 @@ async function bfhChatTurn(
   opts: ChatOptions,
 ): Promise<{ content: string; toolCalls: ToolCall[] }> {
   const body = {
-    model: opts.model ?? MODELS.bfh.text,
+    model: opts.model ?? CHAT_MODELS.bfh,
     messages: messages.map(toOpenAI),
     // Streamed, so the response starts at once (see ollamaChatTurn).
     stream: true,
@@ -486,37 +465,22 @@ function withTaskPrefix(text: string, kind: "query" | "document"): string {
   return text;
 }
 
-// BFH limits the tokens in one request: long sources go in several.
-const EMBED_BATCH = 32;
-
 /** Embed several texts in ONE request (much faster than one call per text). */
 export async function embedMany(texts: string[], kind: "query" | "document"): Promise<number[][]> {
   if (texts.length === 0) return [];
   const input = texts.map((t) => withTaskPrefix(t, kind));
-  let vectors: number[][] = [];
-  if (BFH) {
-    for (let start = 0; start < input.length; start += EMBED_BATCH) {
-      const batch = input.slice(start, start + EMBED_BATCH).map(scrub);
-      const data = await bfhPost("/embeddings", { model: EMBED_MODEL, input: batch }, async (res) => {
-        const json = (await res.json()) as { data?: { index: number; embedding: number[] }[] };
-        return (json.data ?? []).sort((a, b) => a.index - b.index).map((d) => d.embedding);
-      });
-      vectors.push(...data);
-    }
-  } else {
-    const res = await fetch(`${OLLAMA_URL}/api/embed`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: EMBED_MODEL, input, keep_alive: KEEP_ALIVE }),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      throw new Error(
-        `Embedding error ${res.status}: ${detail || `is the "${EMBED_MODEL}" model pulled?`}`,
-      );
-    }
-    vectors = ((await res.json()) as { embeddings?: number[][] }).embeddings ?? [];
+  const res = await fetch(`${OLLAMA_URL}/api/embed`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: EMBED_MODEL, input, keep_alive: KEEP_ALIVE }),
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(
+      `Embedding error ${res.status}: ${detail || `is the "${EMBED_MODEL}" model pulled?`}`,
+    );
   }
+  const vectors = ((await res.json()) as { embeddings?: number[][] }).embeddings ?? [];
   if (vectors.length !== texts.length || vectors.some((v) => !v?.length)) {
     throw new Error("Embedding response had missing vectors.");
   }
@@ -532,14 +496,8 @@ export async function embed(text: string, kind: "query" | "document"): Promise<n
  * Load both models into memory ahead of time, so the first plan or chat answer
  * doesn't also pay for loading them. An empty chat request only loads the model.
  * It must use the same num_ctx as chat(): Ollama reloads a model when it changes.
- * BFH keeps its models loaded: there, one embedding only checks the key works.
  */
 export async function warmUp(): Promise<void> {
-  if (BFH) {
-    await embed("warm-up", "query");
-    console.log(`Models: BFH inference (${LLM_MODEL}; images ${VISION_MODEL}; embeddings ${EMBED_MODEL}).`);
-    return;
-  }
   // One after the other: loading both at once, when memory is short, made
   // Ollama evict one model to load the other, and back again.
   const res = await fetch(`${OLLAMA_URL}/api/chat`, {

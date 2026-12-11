@@ -45,11 +45,11 @@ import {
 } from "./api";
 
 /**
- * Where the AI runs (server/src/llm.ts): on HelvetiStart's own server (the
- * developer's) or on BFH's, and whether the chat may use BFH's model. The
- * privacy notes name it. Local until the server says otherwise.
+ * The AI runs on HelvetiStart's own server (the developer's; server/src/llm.ts).
+ * bfhChat: whether the chat may also use BFH's model (option B). The privacy
+ * notes name it. Off until the server says otherwise.
  */
-const AiHost = createContext<{ host: "bfh" | "local"; bfhChat: boolean }>({ host: "local", bfhChat: false });
+const AiHost = createContext<{ bfhChat: boolean }>({ bfhChat: false });
 
 /** Where the "How HelvetiStart works" page is (src/HowItWorks.tsx). */
 export const HOW_IT_WORKS_URL = `${import.meta.env.BASE_URL}how-it-works`;
@@ -806,7 +806,7 @@ function Onboarding({
   onComplete: () => void | Promise<void>;
   site: SiteSession;
 }) {
-  const { host: aiHost, bfhChat } = useContext(AiHost);
+  const { bfhChat } = useContext(AiHost);
   const [step, setStep] = useState(0);
   // In the user test there is no e-mail address: the tester's anonymous account.
   const tester = site.tester;
@@ -921,8 +921,7 @@ function Onboarding({
           <p className="fine-print">
             Grounded in official federal, cantonal, and university sources.
             <br />
-            Private by design ·{" "}
-            {aiHost === "bfh" ? "The AI runs on BFH's servers" : "The AI runs on HelvetiStart's own server"}
+            Private by design · The AI runs on HelvetiStart's own server
             <br />
             <a className="how-link" href={HOW_IT_WORKS_URL}>
               How HelvetiStart works
@@ -1152,9 +1151,7 @@ function Onboarding({
                     <p>
                       Your email, your answers, your plan, your chat and the text read from documents you upload (not
                       the files themselves) are kept in your account on HelvetiStart’s own server
-                      {aiHost === "local"
-                        ? ", where the AI runs too"
-                        : "; the AI that reads them runs on BFH’s servers"}
+                      {", where the AI runs too"}
                       . Nothing is sold, shared or used to train AI.
                       {bfhChat &&
                         " Only chat questions you choose to send to BFH’s model leave the server, without your name."}{" "}
@@ -1226,7 +1223,6 @@ function LoadingScreen({
   startedAt: number;
   outlineAt: number | null;
 }) {
-  const { host: aiHost } = useContext(AiHost);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1299,7 +1295,7 @@ function LoadingScreen({
           </ol>
         )}
       </section>
-      <p className="source-note">{aiHost === "bfh" ? "AI hosted by BFH" : "Local AI"} · Official Swiss sources only</p>
+      <p className="source-note">Local AI · Official Swiss sources only</p>
     </main>
   );
 }
@@ -1558,7 +1554,6 @@ function DocumentRow({
   onAsk: () => void;
   onDelete: () => void;
 }) {
-  const { host: aiHost } = useContext(AiHost);
   const ready = document.status === "ready";
   const unrelated = ready && !document.relevant;
   const { urgency, days } = deadlineUrgency(ready ? document.deadline : "");
@@ -1588,7 +1583,7 @@ function DocumentRow({
           <div className="document-row-body">
             {document.status === "processing" && (
               <p className="document-note">
-                Being read and translated {aiHost === "bfh" ? "by BFH's AI" : "on HelvetiStart's server"}. Typed PDFs
+                Being read and translated on HelvetiStart's server. Typed PDFs
                 take seconds; photos and scans can take a few minutes.
               </p>
             )}
@@ -1676,7 +1671,6 @@ function Dashboard({
   onDismissProblem: () => void;
   site: SiteSession;
 }) {
-  const { host: aiHost } = useContext(AiHost);
   // Use the AI-generated stops when available; otherwise fall back to the
   // built-in starter list so the dashboard always renders something.
   const stops = useMemo<Task[]>(() => (plan && plan.stops.length > 0 ? planToTasks(plan.stops) : tasks), [plan]);
@@ -2899,7 +2893,7 @@ function Dashboard({
               </p>
             ) : (
               <p className="assistant-footnote">
-                {aiHost === "bfh" ? "AI hosted by BFH" : "Local model on the developer’s server"} · Check details on the
+                Local model on the developer’s server · Check details on the
                 official source
               </p>
             )}
@@ -2977,7 +2971,7 @@ function ProfilePanel({
   onSave: (draft: Profile) => Promise<void>;
   onRebuildPlan: () => void;
 }) {
-  const { host: aiHost, bfhChat } = useContext(AiHost);
+  const { bfhChat } = useContext(AiHost);
   const [draft, setDraft] = useState<Profile>(profile);
   const [stored, setStored] = useState<"loading" | "ok" | "unavailable">("loading");
   const [saving, setSaving] = useState(false);
@@ -3050,7 +3044,7 @@ function ProfilePanel({
 
       <p className="profile-intro">
         {stored === "ok"
-          ? `These are the details saved for your account. Only HelvetiStart's AI uses them: on ${aiHost === "bfh" ? "BFH's servers" : "HelvetiStart's own server"}${aiHost === "local" && bfhChat ? ", or on BFH's server for chat questions you send there" : ""}.`
+          ? `These are the details saved for your account. Only HelvetiStart's AI uses them: on HelvetiStart's own server${bfhChat ? ", or on BFH's server for chat questions you send there" : ""}.`
           : stored === "loading"
             ? "Loading your saved details…"
             : "Couldn't load your saved details — showing what this browser remembers."}
@@ -3429,7 +3423,7 @@ export default function App() {
   }
 
   return (
-    <AiHost.Provider value={{ host: site.ai ?? "local", bfhChat: Boolean(site.chatModels?.bfh) }}>
+    <AiHost.Provider value={{ bfhChat: Boolean(site.chatModels?.bfh) }}>
       {howStandalone && screen === "onboarding" ? (
         <HowItWorks />
       ) : screen === "onboarding" ? (

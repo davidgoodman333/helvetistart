@@ -26,7 +26,6 @@ import {
   idleFor,
   llmAvailable,
   noteStudentActivity,
-  PROVIDER,
   Provider,
   stripThinking,
   warmUp,
@@ -190,9 +189,8 @@ app.get("/api/session", (req, res) => {
     developer: SITE_GATE && isDeveloper(req),
     tester: tester ? { ...tester, email: testerEmail(tester) } : null,
     userId: accounts.currentUserId(req), // the student logged in on this device
-    ai: PROVIDER === "bfh" ? "bfh" : "local", // where the AI runs, for the privacy notes
     // The chat models the student can choose between (BFH's only with a key).
-    chatModels: { local: chatModel(PROVIDER), bfh: BFH_ENABLED ? chatModel("bfh") : null },
+    chatModels: { local: chatModel("ollama"), bfh: BFH_ENABLED ? chatModel("bfh") : null },
   });
 });
 
@@ -538,12 +536,11 @@ function transparencyData() {
   const facts = loadFacts(null, { approvedOnly: false });
   return {
     models: {
-      provider: PROVIDER === "bfh" ? "bfh" : "local",
       text: LLM_MODEL,
       vision: VISION_MODEL,
       embed: EMBED_MODEL,
       extract: EXTRACT_MODEL,
-      chatLocal: PROVIDER === "ollama" ? chatModel("ollama") : null,
+      chatLocal: chatModel("ollama"),
       chatBfh: BFH_ENABLED ? chatModel("bfh") : null,
     },
     knowledge: {
@@ -1072,8 +1069,8 @@ app.post("/api/assistant", (req, res) => forStudent(async () => {
   if (provider === "bfh" && !BFH_ENABLED) {
     return res.status(400).json({ error: "BFH's model isn't set up on this server." });
   }
-  // Search needs LLM_PROVIDER's embedding model; the answer, the chosen one.
-  for (const needed of new Set<Provider>([PROVIDER, provider])) {
+  // Search always needs the local embedding model; the answer, the chosen one.
+  for (const needed of new Set<Provider>(["ollama", provider])) {
     if (!(await llmAvailable(needed))) return res.status(503).json({ error: aiUnreachable(needed) });
   }
 

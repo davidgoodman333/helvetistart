@@ -349,6 +349,12 @@ def user_test_sheet(wb, session=None):
             "Use the participant's own situation, or the scenario card for their group (Test materials).",
         )
     w = Writer(ws, session["answers"] if session else None)
+
+    def in_app():
+        # The app's questionnaire (src/Feedback.tsx) asks this section: a note for the interviewer, on the template only.
+        if not session:
+            w.line(None, "(The tester completes this section in the app, under 'Feedback'. Don't ask it out loud.)", answer=False, grey=True)
+
     w.section("Before: consent, HelvetiStart running (backend and Ollama on), fresh test account, sample letter saved on the desktop")
     w.line(None, "Interview code of this student, if they were interviewed (e.g. N03)", "Links to the interviews", key="interview")
     w.line(None, "Group", "Group comparison", '"EU West,EU East,Non-EU"', key="group")
@@ -363,7 +369,10 @@ def user_test_sheet(wb, session=None):
         w.line(None, "Where did they get stuck? What did they say?", "Usability problems", key=f"stuck{i}")
 
     w.section("2. Trust (2 min). Student fills in: 1 = strongly disagree, 5 = strongly agree.")
-    w.line(None, "Ask A during task 4, before they open the sources; ask B right after they opened them. Ask C to E after the tasks.", answer=False, grey=True)
+    if session:  # how T05 was run, before the questionnaire moved into the app
+        w.line(None, "Ask A during task 4, before they open the sources; ask B right after they opened them. Ask C to E after the tasks.", answer=False, grey=True)
+    else:
+        w.line(None, "(The tester completes A to E in the app, under 'Feedback'. Don't ask them out loud; only ask the last question.)", answer=False, grey=True)
     trust = [
         ("A", "Before opening the sources: 'I trust the assistant's answer.'", "Trust, sources"),
         ("B", "After opening the sources: 'I trust the assistant's answer.'", "Trust, sources"),
@@ -376,6 +385,7 @@ def user_test_sheet(wb, session=None):
     w.line(None, "What made you trust it more or less?", "Trust, discussion", key="trust_why")
 
     w.section("3. System Usability Scale (SUS). Student fills in: 1 = strongly disagree, 5 = strongly agree.")
+    in_app()
     sus = [
         "I think that I would like to use this system frequently.",
         "I found the system unnecessarily complex.",
@@ -400,6 +410,7 @@ def user_test_sheet(wb, session=None):
     )
 
     w.section("4. Technology acceptance (TAM). Student fills in: 1 = strongly disagree, 5 = strongly agree.")
+    in_app()
     tam = [
         ("PU1", "Using HelvetiStart would help me know what to do and by when.", "Perceived usefulness"),
         ("PU2", "Using HelvetiStart would make settling in Switzerland less stressful.", "Perceived usefulness"),
@@ -418,10 +429,12 @@ def user_test_sheet(wb, session=None):
     w.formula("Intention to use (mean)", f'=IF(COUNT(C{rows["IU1"]}:C{rows["IU2"]})<2,"",AVERAGE(C{rows["IU1"]}:C{rows["IU2"]}))', "0.00")
 
     w.section("5. Problem and solution fit. 'Does HelvetiStart help with this?'")
+    in_app()
     for i, card in enumerate(CARDS_FIT, 1):
         w.line(None, card, "Pain point ranking", '"Yes,Partly,No,Not a problem for me"', key=f"fit{i}")
 
     w.section("6. Open questions (3 min)")
+    in_app()
     for i, text in enumerate(["What was confusing?", "What would you change first?", "What is missing?", "Anything else?"], 1):
         w.line(i, text, "Usability, iteration" if i < 4 else None, key=f"open{i}")
 

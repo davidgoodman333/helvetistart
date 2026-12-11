@@ -5,7 +5,9 @@ import SwissMark from "./SwissMark";
 // "How HelvetiStart works": what happens, in order, from signing in to asking a
 // question, and where each step runs. The figures (sources, models, key facts)
 // are read live from the server (GET /api/transparency), so the page can't
-// drift from what the app really does. Opened at /how-it-works (src/main.tsx).
+// drift from what the app really does. At /how-it-works: inside the dashboard
+// for a signed-in student (with the sidebar, the top bar and the AI button),
+// otherwise as a page of its own with a link back (src/App.tsx).
 
 const HOME = import.meta.env.BASE_URL;
 
@@ -54,15 +56,27 @@ type Step = {
   more?: ReactNode;
 };
 
-export default function HowItWorks() {
+export default function HowItWorks({
+  embedded = false,
+  askButton,
+}: {
+  /** Inside the dashboard, which brings its own top bar and navigation. */
+  embedded?: boolean;
+  /** The "Ask HelvetiStart" button, next to the title (in the dashboard). */
+  askButton?: ReactNode;
+}) {
   const [info, setInfo] = useState<Transparency | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    const before = document.title;
     document.title = "How HelvetiStart works";
     getTransparency()
       .then(setInfo)
       .catch(() => setFailed(true));
+    return () => {
+      document.title = before;
+    };
   }, []);
 
   // Jump to a section named in the address (#assistant) once it is drawn.
@@ -102,10 +116,11 @@ export default function HowItWorks() {
       title: "You answer a few questions",
       body: (
         <p>
-          Your first name, nationality and age; your programme and how long you stay; where in the canton you will live,
-          whether your housing is arranged, whether you plan to work, whether you have health cover from home; and your
-          arrival date. Whether you count as an EU/EFTA citizen is worked out by the server from your nationality, with
-          a fixed list of countries. No AI decides it. You can change every answer later in “My profile”.
+          Your first name, nationality and age; your programme and how long you stay; whether your housing is arranged,
+          whether you plan to work, whether you have health cover from home; and your arrival date. HelvetiStart covers
+          students who live in the City of Bern; the rest of the canton is coming later. Whether you count as an EU/EFTA
+          citizen is worked out by the server from your nationality, with a fixed list of countries. No AI decides it.
+          You can change every answer later in “My profile”.
         </p>
       ),
       where: "HelvetiStart’s server",
@@ -318,8 +333,8 @@ export default function HowItWorks() {
           </p>
           <p>
             You can clear your conversation and delete documents yourself. Deleting your whole account can’t be done in
-            the app yet: ask the developer, who will delete it. In the user test, your answers to the feedback questions
-            are kept under a participant code, without your name.
+            the app yet: ask the HelvetiStart team, who will delete it. In the user test, your answers to the feedback
+            questions are kept under a participant code, without your name.
           </p>
         </>
       ),
@@ -344,22 +359,32 @@ export default function HowItWorks() {
     },
   ];
 
-  return (
-    <div className="how-page">
-      <header className="how-header">
-        <a className="brand how-brand" href={HOME}>
-          <SwissMark dark />
-          <span>HelvetiStart</span>
-        </a>
-        <a className="how-back" href={HOME}>
-          ← Back to HelvetiStart
-        </a>
-      </header>
+  // The dashboard already is the page's <main>.
+  const Content = embedded ? "div" : "main";
 
-      <main>
+  return (
+    <div className={`how-page ${embedded ? "embedded" : ""}`}>
+      {!embedded && (
+        <header className="how-header">
+          <a className="brand how-brand" href={HOME}>
+            <SwissMark dark />
+            <span>HelvetiStart</span>
+          </a>
+          <a className="how-back" href={HOME}>
+            ← Back to HelvetiStart
+          </a>
+        </header>
+      )}
+
+      <Content className="how-content">
         <section className="how-hero">
-          <p className="eyebrow">Transparency</p>
-          <h1>How HelvetiStart works.</h1>
+          <div className="how-title">
+            <div>
+              <p className="eyebrow">Transparency</p>
+              <h1>How HelvetiStart works.</h1>
+            </div>
+            {askButton}
+          </div>
           <p className="how-lead">
             Every step from your first answer to your plan, in order: what happens, where it runs, what the AI does and
             doesn’t do, and what is kept. The figures on this page are read live from the server.
@@ -426,14 +451,14 @@ export default function HowItWorks() {
             </li>
           ))}
         </ol>
-      </main>
+      </Content>
 
       <footer className="how-footer">
         <p>
           HelvetiStart · Bern · Models on {local ? "the developer’s server" : "BFH’s servers"}
           {m?.chatBfh ? ", and on BFH’s server for chat questions you send there" : ""}.
         </p>
-        <a href={HOME}>Back to HelvetiStart</a>
+        {!embedded && <a href={HOME}>Back to HelvetiStart</a>}
       </footer>
     </div>
   );

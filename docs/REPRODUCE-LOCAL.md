@@ -149,7 +149,7 @@ Compare the digests with the table in section 2.
 
 ### Start the backend
 
-Run this from `server/`, with the environment the live laptop uses. The backend reads real environment variables only; it doesn't load `server/.env`.
+Run this from `server/`, with the environment the live laptop uses. The backend also reads `server/.env` if there is one (git-ignored; a variable set in the shell wins). The live copy has none, so it runs on the local models only: chat option B, BFH's model, needs `BFH_API_KEY` there (`server/.env.example`).
 
 ```bash
 cd server && SOURCE_REFRESH_HOURS=0 PLAN_PREWARM=true npm start

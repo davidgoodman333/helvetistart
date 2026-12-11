@@ -615,9 +615,11 @@ const CHOICES = {
   degree: ["Exchange semester", "Double degree", "Bachelor’s degree"],
   // The travelcard step tells under 25 from 25 and over.
   age: ["22", "30"],
-  municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
+  // The app offers the City of Bern only (src/App.tsx). plan-rules.ts still
+  // knows the other answers, for profiles saved before.
+  municipality: ["City of Bern"],
+  // No "Up to 3 months" any more (src/App.tsx); plan-rules.ts still knows it.
   stayLength: [
-    "Up to 3 months",
     "One semester (about 4–6 months)",
     "Two semesters (about 10–12 months)",
     "Longer than a year",

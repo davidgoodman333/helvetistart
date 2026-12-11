@@ -1,6 +1,7 @@
 import { createContext, FormEvent, useContext, useEffect, useMemo, useRef, useState } from "react";
 import CloseButton from "./CloseButton";
 import Feedback from "./Feedback";
+import HowItWorks from "./HowItWorks";
 import Presence, { EXIT_MS } from "./Presence";
 import SwissMark from "./SwissMark";
 import {
@@ -52,6 +53,7 @@ const AiHost = createContext<{ host: "bfh" | "local"; bfhChat: boolean }>({ host
 
 /** Where the "How HelvetiStart works" page is (src/HowItWorks.tsx). */
 export const HOW_IT_WORKS_URL = `${import.meta.env.BASE_URL}how-it-works`;
+const isHowPath = () => window.location.pathname.replace(/\/+$/, "").endsWith("/how-it-works");
 
 // The student's choice of chat model, remembered on this device.
 const CHAT_MODEL_KEY = "helvetistart.chatModel";
@@ -161,6 +163,34 @@ type Task = {
   caution?: string;
 };
 
+/** Today on this device, as "2026-12-11". */
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The Monday of ISO calendar week `week` in `year`, as "2027-02-15". */
+function weekMonday(year: number, week: number): string {
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const monday = new Date(jan4);
+  monday.setUTCDate(jan4.getUTCDate() - ((jan4.getUTCDay() + 6) % 7) + (week - 1) * 7);
+  return monday.toISOString().slice(0, 10);
+}
+
+/**
+ * The arrival date a new student starts with: two weeks before the next
+ * semester's Welcome Days (calendar week 7 in spring, 37 in autumn, as in
+ * server/src/bfh-calendar.ts). An arrival date can't be in the past.
+ */
+function defaultArrival(): string {
+  const today = todayIso();
+  const year = Number(today.slice(0, 4));
+  const candidates = [weekMonday(year, 5), weekMonday(year, 35), weekMonday(year + 1, 5)];
+  return candidates.find((date) => date >= today) ?? today;
+}
+
+const ARRIVAL_IN_PAST = "Your arrival date can't be in the past.";
+
 const initialProfile: Profile = {
   email: "",
   firstName: "",
@@ -170,7 +200,7 @@ const initialProfile: Profile = {
   university: "BFH Business School",
   degree: "Exchange semester",
   canton: "Bern",
-  arrival: "2026-08-24",
+  arrival: defaultArrival(),
   stayLength: "One semester (about 4–6 months)",
   municipality: "City of Bern",
   housingStatus: "Still looking",
@@ -597,13 +627,10 @@ const OPTIONS = {
   university: ["BFH Business School"],
   // No Master's degree: BFH's rules for Master's students aren't known yet.
   degree: ["Exchange semester", "Double degree", "Bachelor’s degree"],
-  municipality: ["City of Bern", "Another municipality in the canton of Bern", "Not sure yet"],
-  stayLength: [
-    "Up to 3 months",
-    "One semester (about 4–6 months)",
-    "Two semesters (about 10–12 months)",
-    "Longer than a year",
-  ],
+  // Only the City of Bern's procedures are covered so far (online registration,
+  // its offices); the rest of the canton is listed as coming soon.
+  municipality: ["City of Bern"],
+  stayLength: ["One semester (about 4–6 months)", "Two semesters (about 10–12 months)", "Longer than a year"],
   housingStatus: ["Still looking", "Already arranged"],
   plansToWork: ["No", "Yes", "Not sure yet"],
   healthCoverage: ["European Health Insurance Card (EHIC)", "Private international insurance", "None / not sure"],
@@ -673,6 +700,25 @@ function formatDay(value: string): string {
       });
 }
 
+// The usual length of each type of stay. Picking a type of stay picks its
+// length too; the student can still change it.
+const STAY_FOR_DEGREE: Record<string, string> = {
+  "Exchange semester": "One semester (about 4–6 months)",
+  "Double degree": "Two semesters (about 10–12 months)",
+  "Bachelor’s degree": "Longer than a year",
+};
+
+/** The profile with another answer; a new type of stay brings its usual length with it. */
+function withAnswer<T extends Partial<Profile>>(current: T, field: keyof Profile, value: string): T {
+  const next = { ...current, [field]: value };
+  return field === "degree" && STAY_FOR_DEGREE[value] ? { ...next, stayLength: STAY_FOR_DEGREE[value] } : next;
+}
+
+// Shown in a choice, but not selectable yet.
+const COMING_SOON: Partial<Record<keyof typeof OPTIONS, string[]>> = {
+  municipality: ["Elsewhere in the canton of Bern"],
+};
+
 function Options({ field, exclude = [] }: { field: keyof typeof OPTIONS; exclude?: string[] }) {
   return (
     <>
@@ -681,6 +727,11 @@ function Options({ field, exclude = [] }: { field: keyof typeof OPTIONS; exclude
         .map((option) => (
           <option key={option}>{option}</option>
         ))}
+      {COMING_SOON[field]?.map((option) => (
+        <option key={option} disabled>
+          {option} — coming soon
+        </option>
+      ))}
     </>
   );
 }
@@ -726,7 +777,7 @@ function Onboarding({
   onComplete: () => void | Promise<void>;
   site: SiteSession;
 }) {
-  const { host: aiHost } = useContext(AiHost);
+  const { host: aiHost, bfhChat } = useContext(AiHost);
   const [step, setStep] = useState(0);
   // In the user test there is no e-mail address: the tester's anonymous account.
   const tester = site.tester;
@@ -742,7 +793,7 @@ function Onboarding({
   const detectedCountry = citizenship?.country ?? null;
 
   function update(field: keyof Profile, value: string) {
-    setProfile((current) => ({ ...current, [field]: value }));
+    setProfile((current) => withAnswer(current, field, value));
   }
 
   // Keep the profile's citizenship group in sync with what the server detected.
@@ -763,6 +814,11 @@ function Onboarding({
   async function next(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    // The date field refuses a past date itself; this covers browsers that don't.
+    if (ANSWERED_BY_STEP[step]?.includes("arrival") && profile.arrival < todayIso()) {
+      setError(ARRIVAL_IN_PAST);
+      return;
+    }
 
     // Step 0 signs in (a new account with the password chosen now, or an
     // existing one). A finished plan opens straight away; otherwise onboarding goes on.
@@ -861,8 +917,8 @@ function Onboarding({
                 <h2>{loggingIn ? "Welcome back." : "Welcome to Switzerland."}</h2>
                 {tester ? (
                   <p className="tester-welcome">
-                    User test · session <strong>{tester.id}</strong>. Thank you for
-                    taking part! Nothing you enter is linked to your name.
+                    User test · session <strong>{tester.id}</strong>. Thank you for taking part! Nothing you enter is
+                    linked to your name.
                   </p>
                 ) : (
                   <>
@@ -1027,6 +1083,7 @@ function Onboarding({
                     <input
                       required
                       type="date"
+                      min={todayIso()}
                       value={profile.arrival}
                       onChange={(event) => update("arrival", event.target.value)}
                     />
@@ -1061,10 +1118,22 @@ function Onboarding({
                 <div className="privacy-card">
                   <span className="privacy-pixel" aria-hidden="true" />
                   <div>
-                    <strong>Your data stays yours</strong>
+                    <strong>Your data</strong>
+                    {/* Keep this true to what the server does (see the "How HelvetiStart works" page). */}
                     <p>
-                      We don’t store documents or use your details to train AI. You can delete your plan whenever you
-                      like.
+                      Your email, your answers, your plan, your chat and the text read from documents you upload (not
+                      the files themselves) are kept in your account on HelvetiStart’s own server
+                      {aiHost === "local"
+                        ? ", where the AI runs too"
+                        : "; the AI that reads them runs on BFH’s servers"}
+                      . Nothing is sold, shared or used to train AI.
+                      {bfhChat &&
+                        " Only chat questions you choose to send to BFH’s model leave the server, without your name."}{" "}
+                      You can clear your chat and delete documents at any time; to delete your account, ask the
+                      HelvetiStart team.{" "}
+                      <a className="how-link" href={HOW_IT_WORKS_URL}>
+                        How HelvetiStart works
+                      </a>
                     </p>
                   </div>
                 </div>
@@ -1621,6 +1690,28 @@ function Dashboard({
   }
   const openAssistant = () => openDrawer("assistant");
   const anyDrawerOpen = showAssistant || showProfile || showDocuments || showFeedback;
+
+  // The main area shows the plan ("My path") or "How HelvetiStart works", each
+  // at its own address, so the browser's back button and a reload keep it.
+  const [view, setView] = useState<"path" | "how">(() => (isHowPath() ? "how" : "path"));
+  useEffect(() => {
+    const onHistory = () => setView(isHowPath() ? "how" : "path");
+    window.addEventListener("popstate", onHistory);
+    return () => {
+      window.removeEventListener("popstate", onHistory);
+      // Leaving the dashboard (log out): the address goes back to the start.
+      if (isHowPath()) window.history.replaceState(null, "", import.meta.env.BASE_URL);
+    };
+  }, []);
+  function showView(next: "path" | "how", section = "") {
+    openDrawer(null);
+    const url = next === "how" ? `${HOW_IT_WORKS_URL}${section ? `#${section}` : ""}` : import.meta.env.BASE_URL;
+    if (`${window.location.pathname}${window.location.hash}` !== url) window.history.pushState(null, "", url);
+    if (next === view && section) document.getElementById(section)?.scrollIntoView();
+    else if (!section) window.scrollTo(0, 0);
+    setView(next);
+  }
+
   const activeNav = showAssistant
     ? "assistant"
     : showProfile
@@ -1629,7 +1720,7 @@ function Dashboard({
         ? "documents"
         : showFeedback
           ? "feedback"
-          : "path";
+          : view;
 
   // The "Ask HelvetiStart" button in the title scrolls away with the page; once
   // it's out of view, the same button floats at the bottom of the screen.
@@ -1644,7 +1735,8 @@ function Dashboard({
     });
     observer.observe(button);
     return () => observer.disconnect();
-  }, []);
+    // Each view has its own copy of the button.
+  }, [view]);
 
   // When the knowledge base was last checked against the official sources.
   const [sourcesChecked, setSourcesChecked] = useState<string | null>(null);
@@ -1975,7 +2067,7 @@ function Dashboard({
       label: "My path",
       icon: "nav-pixel",
       active: activeNav === "path",
-      onClick: () => openDrawer(null),
+      onClick: () => showView("path"),
     },
     {
       id: "assistant",
@@ -1990,6 +2082,13 @@ function Dashboard({
       icon: "nav-lines",
       active: activeNav === "documents",
       onClick: () => openDrawer("documents"),
+    },
+    {
+      id: "how",
+      label: "How it works",
+      icon: "nav-how",
+      active: activeNav === "how",
+      onClick: () => showView("how"),
     },
     // The user test's questionnaire (src/Feedback.tsx), as in Flatty.
     {
@@ -2006,9 +2105,7 @@ function Dashboard({
   const sessionInfo = site.tester ? (
     <div className="site-session">
       <p>User test</p>
-      <strong>
-        Session {site.tester.id}
-      </strong>
+      <strong>Session {site.tester.id}</strong>
       <a href="/__gate/logout" onClick={() => clearSession()}>
         End test session
       </a>
@@ -2025,9 +2122,6 @@ function Dashboard({
       {sessionInfo}
       <p>Sources last checked</p>
       <strong>{sourcesChecked ? formatDay(sourcesChecked) : "—"}</strong>
-      <a className="how-link" href={HOW_IT_WORKS_URL}>
-        How HelvetiStart works
-      </a>
       <details className="verify-info">
         <summary>How we verify information</summary>
         <p>
@@ -2072,286 +2166,300 @@ function Dashboard({
           <div className="sidebar-bottom">{sourcesInfo}</div>
         </aside>
 
-        <section className="dashboard-main">
-          <div className="dashboard-title">
-            <div>
-              <h1>Grüezi{firstName ? `, ${firstName}` : ""}.</h1>
-              <p>Here’s your path to a smooth start in Bern.</p>
-            </div>
-            <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
-              <EdelweissIcon />
-              Ask HelvetiStart
-            </button>
-          </div>
-
-          <div className="overview-strip">
-            <div className="strip-progress">
-              <div
-                className="progress-ring"
-                style={
-                  {
-                    "--progress": `${progress * 3.6}deg`,
-                  } as React.CSSProperties
-                }
-              >
-                <span>{progress}%</span>
-              </div>
+        {view === "how" ? (
+          <section className="dashboard-main how-main">
+            <HowItWorks
+              embedded
+              askButton={
+                <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
+                  <EdelweissIcon />
+                  Ask HelvetiStart
+                </button>
+              }
+            />
+          </section>
+        ) : (
+          <section className="dashboard-main">
+            <div className="dashboard-title">
               <div>
-                <p>
-                  Your progress
-                  {hasBfhSection && sectionFilter !== "all" && ` · ${SECTION_LABELS[sectionFilter]}`}
-                </p>
-                <strong>
-                  {progressDone} of {progressStops.length} stops complete
-                </strong>
+                <h1>Grüezi{firstName ? `, ${firstName}` : ""}.</h1>
+                <p>Here’s your path to a smooth start in Bern.</p>
               </div>
+              <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
+                <EdelweissIcon />
+                Ask HelvetiStart
+              </button>
             </div>
-            <div className="strip-divider" />
-            <div className="strip-date">
-              <p>Arrival in {profile.canton || "Bern"}</p>
-              <strong>{arrivalLabel}</strong>
-              {arrivalCountdown && <span>{arrivalCountdown}</span>}
-            </div>
-            <p className="strip-hint">Hover or tap a stop to see what you need</p>
-          </div>
 
-          <section className="timeline train-timeline">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">Your route</p>
-                <h2>{nextStop ? `Next stop: ${nextStop.title}` : "All stops complete"}</h2>
-              </div>
-              <span>Personalised for {profile.status}</span>
-            </div>
-            {hasBfhSection && (
-              <div className="section-tabs" role="tablist" aria-label="Plan sections">
-                {(["switzerland", "bfh", "all"] as const).map((key) => {
-                  const inSection = key === "all" ? stops : stops.filter((task) => sectionOf(task) === key);
-                  const done = inSection.filter((task) => completed.includes(task.id)).length;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={sectionFilter === key}
-                      className={`section-tab ${sectionFilter === key ? "active" : ""}`}
-                      onClick={() => setSectionFilter(key)}
-                    >
-                      <span className="tab-label">{key === "all" ? "All steps" : SECTION_LABELS[key]}</span>
-                      <span className="tab-label-short" aria-hidden="true">
-                        {key === "all" ? "All" : SHORT_SECTION_LABELS[key]}
-                      </span>
-                      <span className="tab-count">
-                        {done}/{inSection.length}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {/* Bachelor's students get no BFH steps (plan-rules.ts), so no tabs: say why. */}
-            {!hasBfhSection && stops.length > 0 && !INCOMING_DEGREES.includes(profile.degree) && (
-              <p className="section-note">
-                BFH’s own steps (IS-Academia, Learning Agreement, Welcome Days) are written for exchange and double
-                degree students, so your plan covers your move to Switzerland.
-              </p>
-            )}
-            {planProblem && (
-              <div className="plan-note plan-problem" role="alert">
-                <strong>Your plan still shows your previous details</strong>
-                <p>{planProblem} Your new details are saved. Refresh the app, or try again in a minute.</p>
-                <div className="plan-note-actions">
-                  <button className="outline-button" type="button" onClick={onRetryPlan}>
-                    Try again
-                  </button>
-                  <button className="text-button" type="button" onClick={() => window.location.reload()}>
-                    Refresh the app
-                  </button>
-                  <button className="text-button" type="button" onClick={onDismissProblem}>
-                    Dismiss
-                  </button>
+            <div className="overview-strip">
+              <div className="strip-progress">
+                <div
+                  className="progress-ring"
+                  style={
+                    {
+                      "--progress": `${progress * 3.6}deg`,
+                    } as React.CSSProperties
+                  }
+                >
+                  <span>{progress}%</span>
+                </div>
+                <div>
+                  <p>
+                    Your progress
+                    {hasBfhSection && sectionFilter !== "all" && ` · ${SECTION_LABELS[sectionFilter]}`}
+                  </p>
+                  <strong>
+                    {progressDone} of {progressStops.length} stops complete
+                  </strong>
                 </div>
               </div>
-            )}
-            {updatingPlan ? (
-              <SkiUpdate />
-            ) : (
-              <>
-                {writingCount > 0 && (
-                  <p className="plan-writing" role="status">
-                    <EdelweissIcon thinking size={18} />
-                    Writing the details of your steps from the official sources · {stops.length - writingCount} of{" "}
-                    {stops.length} ready
-                  </p>
-                )}
-                {plan?.note && (
-                  <div className="plan-note">
-                    <strong>{plan.unsupported ? "Not available yet" : "No personalised plan"}</strong>
-                    <p>{plan.note} Below is a general overview in the meantime.</p>
-                    {plan.retryable && (
-                      <div className="plan-note-actions">
-                        <button className="outline-button" type="button" onClick={onRetryPlan}>
-                          Try again
-                        </button>
-                        <button className="text-button" type="button" onClick={() => window.location.reload()}>
-                          Refresh the app
-                        </button>
-                      </div>
-                    )}
+              <div className="strip-divider" />
+              <div className="strip-date">
+                <p>Arrival in {profile.canton || "Bern"}</p>
+                <strong>{arrivalLabel}</strong>
+                {arrivalCountdown && <span>{arrivalCountdown}</span>}
+              </div>
+              <p className="strip-hint">Hover or tap a stop to see what you need</p>
+            </div>
+
+            <section className="timeline train-timeline">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">Your route</p>
+                  <h2>{nextStop ? `Next stop: ${nextStop.title}` : "All stops complete"}</h2>
+                </div>
+                <span>Personalised for {profile.status}</span>
+              </div>
+              {hasBfhSection && (
+                <div className="section-tabs" role="tablist" aria-label="Plan sections">
+                  {(["switzerland", "bfh", "all"] as const).map((key) => {
+                    const inSection = key === "all" ? stops : stops.filter((task) => sectionOf(task) === key);
+                    const done = inSection.filter((task) => completed.includes(task.id)).length;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={sectionFilter === key}
+                        className={`section-tab ${sectionFilter === key ? "active" : ""}`}
+                        onClick={() => setSectionFilter(key)}
+                      >
+                        <span className="tab-label">{key === "all" ? "All steps" : SECTION_LABELS[key]}</span>
+                        <span className="tab-label-short" aria-hidden="true">
+                          {key === "all" ? "All" : SHORT_SECTION_LABELS[key]}
+                        </span>
+                        <span className="tab-count">
+                          {done}/{inSection.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {/* Bachelor's students get no BFH steps (plan-rules.ts), so no tabs: say why. */}
+              {!hasBfhSection && stops.length > 0 && !INCOMING_DEGREES.includes(profile.degree) && (
+                <p className="section-note">
+                  BFH’s own steps (IS-Academia, Learning Agreement, Welcome Days) are written for exchange and double
+                  degree students, so your plan covers your move to Switzerland.
+                </p>
+              )}
+              {planProblem && (
+                <div className="plan-note plan-problem" role="alert">
+                  <strong>Your plan still shows your previous details</strong>
+                  <p>{planProblem} Your new details are saved. Refresh the app, or try again in a minute.</p>
+                  <div className="plan-note-actions">
+                    <button className="outline-button" type="button" onClick={onRetryPlan}>
+                      Try again
+                    </button>
+                    <button className="text-button" type="button" onClick={() => window.location.reload()}>
+                      Refresh the app
+                    </button>
+                    <button className="text-button" type="button" onClick={onDismissProblem}>
+                      Dismiss
+                    </button>
                   </div>
-                )}
-                {plan?.notice && <p className="plan-notice">{plan.notice}</p>}
-                {/* Keyed by the tab, so switching tabs fades the stops in again. */}
-                <div className="train-route" key={sectionFilter}>
-                  {Object.entries(groupedTasks).map(([phase, phaseTasks]) => (
-                    <div className="timeline-phase" key={phase}>
-                      <p className="phase-label">{phase}</p>
-                      {phaseTasks.map((task) => {
-                        const isDone = completed.includes(task.id);
-                        const isExpanded = expandedTask === task.id;
-                        const rowProps = stopRowProps(task.id, () => setSelectedTask(task));
-                        return (
-                          <article
-                            className={`task-row ${isExpanded ? "expanded" : ""} ${isDone ? "done" : ""}`}
-                            key={task.id}
-                            {...rowProps}
-                            onClick={(event) => {
-                              const row = event.currentTarget;
-                              rowProps.onClick();
-                              if (!isExpanded) scrollToStopOnPhones(row);
-                            }}
-                          >
-                            <div className="station-column" aria-hidden="true">
-                              <span className="rail" />
-                              <span className="station">{isDone && "✓"}</span>
-                            </div>
-                            <div className="task-copy">
-                              <div className="task-summary">
-                                <div>
-                                  <span className="stop-number">
-                                    Stop {task.id}
-                                    {hasBfhSection &&
-                                      sectionFilter === "all" &&
-                                      ` · ${SECTION_LABELS[sectionOf(task)]}`}
-                                    {task.pending && <em className="stop-writing"> · writing details…</em>}
-                                  </span>
-                                  <h3>{task.title}</h3>
-                                  {task.alert && !isDone && <p className="task-alert">{task.alert}</p>}
-                                </div>
-                                <div className="task-meta">
-                                  <span>{task.deadline}</span>
-                                  <i>{task.time}</i>
-                                </div>
+                </div>
+              )}
+              {updatingPlan ? (
+                <SkiUpdate />
+              ) : (
+                <>
+                  {writingCount > 0 && (
+                    <p className="plan-writing" role="status">
+                      <EdelweissIcon thinking size={18} />
+                      Writing the details of your steps from the official sources · {stops.length -
+                        writingCount} of {stops.length} ready
+                    </p>
+                  )}
+                  {plan?.note && (
+                    <div className="plan-note">
+                      <strong>{plan.unsupported ? "Not available yet" : "No personalised plan"}</strong>
+                      <p>{plan.note} Below is a general overview in the meantime.</p>
+                      {plan.retryable && (
+                        <div className="plan-note-actions">
+                          <button className="outline-button" type="button" onClick={onRetryPlan}>
+                            Try again
+                          </button>
+                          <button className="text-button" type="button" onClick={() => window.location.reload()}>
+                            Refresh the app
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {plan?.notice && <p className="plan-notice">{plan.notice}</p>}
+                  {/* Keyed by the tab, so switching tabs fades the stops in again. */}
+                  <div className="train-route" key={sectionFilter}>
+                    {Object.entries(groupedTasks).map(([phase, phaseTasks]) => (
+                      <div className="timeline-phase" key={phase}>
+                        <p className="phase-label">{phase}</p>
+                        {phaseTasks.map((task) => {
+                          const isDone = completed.includes(task.id);
+                          const isExpanded = expandedTask === task.id;
+                          const rowProps = stopRowProps(task.id, () => setSelectedTask(task));
+                          return (
+                            <article
+                              className={`task-row ${isExpanded ? "expanded" : ""} ${isDone ? "done" : ""}`}
+                              key={task.id}
+                              {...rowProps}
+                              onClick={(event) => {
+                                const row = event.currentTarget;
+                                rowProps.onClick();
+                                if (!isExpanded) scrollToStopOnPhones(row);
+                              }}
+                            >
+                              <div className="station-column" aria-hidden="true">
+                                <span className="rail" />
+                                <span className="station">{isDone && "✓"}</span>
                               </div>
-                              <div className="task-expand" aria-hidden={!isExpanded}>
-                                <div className="task-expand-inner">
-                                  <p>{task.description}</p>
-                                  {task.personalisedBecause && (
-                                    <p className="personalised-because">
-                                      <span>For you</span>
-                                      {task.personalisedBecause}
-                                    </p>
-                                  )}
-                                  {task.caution && (
-                                    <p className="task-caution">
-                                      <span>Check before you act</span>
-                                      {task.caution}
-                                    </p>
-                                  )}
-                                  <div className="expanded-details">
-                                    <div>
-                                      {task.documents.length > 0 && (
-                                        <>
-                                          <span>Bring with you</span>
-                                          <ul>
-                                            {task.documents.map((document) => (
-                                              <li key={document}>{document}</li>
-                                            ))}
-                                          </ul>
-                                        </>
-                                      )}
-                                    </div>
-                                    <div className="expanded-actions">
-                                      {task.sourceUrl ? (
-                                        <a
-                                          href={task.sourceUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          title={task.source}
-                                          onClick={(event) => event.stopPropagation()}
-                                        >
-                                          Official source ↗
-                                        </a>
-                                      ) : (
-                                        task.source && <span className="guidance-tag">Coordinator guidance</span>
-                                      )}
-                                      {task.formUrl && (
-                                        <a
-                                          className="form-button"
-                                          href={task.formUrl}
-                                          target="_blank"
-                                          rel="noreferrer"
-                                          onClick={(event) => event.stopPropagation()}
-                                        >
-                                          {task.formLabel || "Open the form"} ↗
-                                          {task.formLang === "de" && <small>in German</small>}
-                                        </a>
-                                      )}
-                                      {task.emailTo && (
+                              <div className="task-copy">
+                                <div className="task-summary">
+                                  <div>
+                                    <span className="stop-number">
+                                      Stop {task.id}
+                                      {hasBfhSection &&
+                                        sectionFilter === "all" &&
+                                        ` · ${SECTION_LABELS[sectionOf(task)]}`}
+                                      {task.pending && <em className="stop-writing"> · writing details…</em>}
+                                    </span>
+                                    <h3>{task.title}</h3>
+                                    {task.alert && !isDone && <p className="task-alert">{task.alert}</p>}
+                                  </div>
+                                  <div className="task-meta">
+                                    <span>{task.deadline}</span>
+                                    <i>{task.time}</i>
+                                  </div>
+                                </div>
+                                <div className="task-expand" aria-hidden={!isExpanded}>
+                                  <div className="task-expand-inner">
+                                    <p>{task.description}</p>
+                                    {task.personalisedBecause && (
+                                      <p className="personalised-because">
+                                        <span>For you</span>
+                                        {task.personalisedBecause}
+                                      </p>
+                                    )}
+                                    {task.caution && (
+                                      <p className="task-caution">
+                                        <span>Check before you act</span>
+                                        {task.caution}
+                                      </p>
+                                    )}
+                                    <div className="expanded-details">
+                                      <div>
+                                        {task.documents.length > 0 && (
+                                          <>
+                                            <span>Bring with you</span>
+                                            <ul>
+                                              {task.documents.map((document) => (
+                                                <li key={document}>{document}</li>
+                                              ))}
+                                            </ul>
+                                          </>
+                                        )}
+                                      </div>
+                                      <div className="expanded-actions">
+                                        {task.sourceUrl ? (
+                                          <a
+                                            href={task.sourceUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            title={task.source}
+                                            onClick={(event) => event.stopPropagation()}
+                                          >
+                                            Official source ↗
+                                          </a>
+                                        ) : (
+                                          task.source && <span className="guidance-tag">Coordinator guidance</span>
+                                        )}
+                                        {task.formUrl && (
+                                          <a
+                                            className="form-button"
+                                            href={task.formUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            onClick={(event) => event.stopPropagation()}
+                                          >
+                                            {task.formLabel || "Open the form"} ↗
+                                            {task.formLang === "de" && <small>in German</small>}
+                                          </a>
+                                        )}
+                                        {task.emailTo && (
+                                          <button
+                                            className="outline-button"
+                                            type="button"
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              setSelectedTask(task);
+                                              setShowEmail(true);
+                                            }}
+                                          >
+                                            Draft an email
+                                          </button>
+                                        )}
                                         <button
-                                          className="outline-button"
+                                          className={`primary-button ${isDone ? "completed" : ""}`}
                                           type="button"
                                           onClick={(event) => {
                                             event.stopPropagation();
-                                            setSelectedTask(task);
-                                            setShowEmail(true);
+                                            toggleTask(task);
                                           }}
                                         >
-                                          Draft an email
+                                          {isDone ? "Completed" : "Mark complete"}
                                         </button>
-                                      )}
-                                      <button
-                                        className={`primary-button ${isDone ? "completed" : ""}`}
-                                        type="button"
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          toggleTask(task);
-                                        }}
-                                      >
-                                        {isDone ? "Completed" : "Mark complete"}
-                                      </button>
+                                      </div>
                                     </div>
+                                    {feedback[task.id] && (
+                                      <div className={`stop-feedback ${feedback[task.id].loading ? "loading" : ""}`}>
+                                        <span className="feedback-spark" aria-hidden="true" />
+                                        <p>
+                                          {feedback[task.id].loading
+                                            ? "HelvetiStart is updating your path…"
+                                            : feedback[task.id].text || "Marked complete."}
+                                        </p>
+                                      </div>
+                                    )}
                                   </div>
-                                  {feedback[task.id] && (
-                                    <div className={`stop-feedback ${feedback[task.id].loading ? "loading" : ""}`}>
-                                      <span className="feedback-spark" aria-hidden="true" />
-                                      <p>
-                                        {feedback[task.id].loading
-                                          ? "HelvetiStart is updating your path…"
-                                          : feedback[task.id].text || "Marked complete."}
-                                      </p>
-                                    </div>
-                                  )}
                                 </div>
                               </div>
-                            </div>
-                            <span className="expand-symbol" aria-hidden="true">
-                              {isExpanded ? "−" : "+"}
-                            </span>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-            <p className="timeline-disclaimer">
-              Guidance, not legal advice. Rules can change and depend on your situation: always confirm critical details
-              with the responsible authority or BFH’s International Office (international.business@bfh.ch).
-            </p>
+                              <span className="expand-symbol" aria-hidden="true">
+                                {isExpanded ? "−" : "+"}
+                              </span>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              <p className="timeline-disclaimer">
+                Guidance, not legal advice. Rules can change and depend on your situation: always confirm critical
+                details with the responsible authority or BFH’s International Office (international.business@bfh.ch).
+              </p>
+            </section>
           </section>
-        </section>
+        )}
       </div>
 
       {/* The user test's questionnaire, opened from the sidebar or the menu. */}
@@ -2477,7 +2585,15 @@ function Dashboard({
                             </small>
                           </span>
                         </button>
-                        <a className="model-more" href={`${HOW_IT_WORKS_URL}#assistant`}>
+                        <a
+                          className="model-more"
+                          href={`${HOW_IT_WORKS_URL}#assistant`}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            setModelMenu(false);
+                            showView("how", "assistant");
+                          }}
+                        >
                           What happens to your question
                         </a>
                       </div>
@@ -2786,7 +2902,7 @@ function ProfilePanel({
   const [draft, setDraft] = useState<Profile>(profile);
   const [stored, setStored] = useState<"loading" | "ok" | "unavailable">("loading");
   const [saving, setSaving] = useState(false);
-  const [saveResult, setSaveResult] = useState<"saved" | "error" | null>(null);
+  const [saveResult, setSaveResult] = useState<"saved" | "error" | "past" | null>(null);
   const citizenship = useCitizenship(draft.nationality);
   const updateButton = useRef<HTMLButtonElement>(null);
 
@@ -2819,12 +2935,16 @@ function ProfilePanel({
   );
 
   function set(field: keyof Profile, value: string) {
-    setDraft((current) => ({ ...current, [field]: value }));
+    setDraft((current) => withAnswer(current, field, value));
     setSaveResult(null);
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (draft.arrival < todayIso()) {
+      setSaveResult("past");
+      return;
+    }
     setSaving(true);
     try {
       await onSave(draft);
@@ -2909,7 +3029,13 @@ function ProfilePanel({
         <div className="two-columns even">
           <label>
             Arrival date
-            <input type="date" value={draft.arrival} onChange={(event) => set("arrival", event.target.value)} />
+            <input
+              type="date"
+              required
+              min={todayIso()}
+              value={draft.arrival}
+              onChange={(event) => set("arrival", event.target.value)}
+            />
           </label>
           <label>
             Accommodation
@@ -2928,6 +3054,7 @@ function ProfilePanel({
         </div>
 
         {saveResult === "error" && <p className="form-error">Couldn't save your changes. Is the backend running?</p>}
+        {saveResult === "past" && <p className="form-error">{ARRIVAL_IN_PAST}</p>}
         {saveResult === "saved" && !dirty && (
           <div className="plan-note">
             <strong>Details saved</strong>
@@ -2982,12 +3109,19 @@ function mergeProfile(current: Profile, saved: ApiProfile): Profile {
     const choices = (OPTIONS as Partial<Record<string, readonly string[]>>)[key];
     if (value && (!choices || choices.includes(value))) merged[key] = value;
   });
+  // A length no longer offered ("Up to 3 months") becomes the usual one for the type of stay.
+  if (saved.stayLength && !OPTIONS.stayLength.includes(saved.stayLength)) {
+    merged.stayLength = STAY_FOR_DEGREE[merged.degree] ?? merged.stayLength;
+  }
   return merged;
 }
 
 export default function App() {
   // Signed in before: resume (dashboard if onboarding was finished), not onboarding.
   const [screen, setScreen] = useState<Screen>(() => (loadSession() ? "resuming" : "onboarding"));
+  // /how-it-works without a login (the link on the start page): the page on its
+  // own. With a login it opens inside the dashboard instead.
+  const [howStandalone] = useState(() => isHowPath() && !loadSession());
   const [profile, setProfile] = useState(initialProfile);
   const [userId, setUserId] = useState<number | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -3217,7 +3351,9 @@ export default function App() {
 
   return (
     <AiHost.Provider value={{ host: site.ai ?? "local", bfhChat: Boolean(site.chatModels?.bfh) }}>
-      {screen === "onboarding" ? (
+      {howStandalone && screen === "onboarding" ? (
+        <HowItWorks />
+      ) : screen === "onboarding" ? (
         <Onboarding
           profile={profile}
           setProfile={setProfile}

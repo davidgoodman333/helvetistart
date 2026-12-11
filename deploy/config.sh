@@ -29,8 +29,9 @@ OLLAMA_SETTINGS=(
   "OLLAMA_HOST=$OLLAMA_ADDR"
 )
 
-# The backend's settings on the live machine. The backend reads only real
-# environment variables (it doesn't load server/.env). Everything not listed
+# The backend's settings on the live machine. The backend reads real
+# environment variables and server/.env, if the live copy has one (it has none
+# by default, so no BFH chat option). Everything not listed
 # keeps its default (server/.env.example).
 BACKEND_SETTINGS=(
   SOURCE_REFRESH_HOURS=0   # no automatic refresh: npm run live:refresh by hand

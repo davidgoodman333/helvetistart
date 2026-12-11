@@ -1014,8 +1014,10 @@ fieldset {
 }
 
 .dashboard-title > div > p:last-child {
-  color: var(--muted);
-  margin: 13px 0 0;
+  font-size: clamp(18px, 1.6vw, 22px);
+  letter-spacing: -0.015em;
+  line-height: 1.45;
+  margin: 24px 0 0;
 }
 
 .assistant-button {

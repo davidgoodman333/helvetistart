@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "check": "npm run build && tsc --noEmit -p . && tsc --noEmit -p server && npm --prefix server test",
     "preview": "vite preview",
     "format": "oxfmt",
     "live:start": "bash deploy/start.sh",

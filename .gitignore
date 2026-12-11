@@ -40,3 +40,6 @@ server/tester_codes.txt
 # Python bytecode (docs/interviews) and Office lock files of open workbooks
 __pycache__/
 ~$*
+
+# Personal editor setups (VS Code workspaces)
+*.code-workspace

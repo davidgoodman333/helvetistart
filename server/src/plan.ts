@@ -28,7 +28,6 @@ import { createHash } from "node:crypto";
 import { db } from "./db.js";
 import { afterStudents, chat, forStudent, LLM_MODEL, llmAvailable, stripThinking } from "./llm.js";
 import {
-  audienceFor,
   chunkKey,
   institutionFor,
   kbStatus,
@@ -615,10 +614,10 @@ const CHOICES = {
   degree: ["Exchange semester", "Double degree", "Bachelor’s degree"],
   // The travelcard step tells under 25 from 25 and over.
   age: ["22", "30"],
-  // The app offers the City of Bern only (src/App.tsx). plan-rules.ts still
+  // The app offers the City of Bern only (src/lib/profile.ts). plan-rules.ts still
   // knows the other answers, for profiles saved before.
   municipality: ["City of Bern"],
-  // No "Up to 3 months" any more (src/App.tsx); plan-rules.ts still knows it.
+  // No "Up to 3 months" any more (src/lib/profile.ts); plan-rules.ts still knows it.
   stayLength: [
     "One semester (about 4–6 months)",
     "Two semesters (about 10–12 months)",
@@ -774,9 +773,6 @@ export async function preparePlan(profile: Profile, audience: Audience, answered
     preparing = false;
   }
 }
-
-/** Is `status` a group plans exist for? (Helper for the routes.) */
-export const planAudience = (status: unknown): Audience | null => audienceFor(str(status));
 
 // Which citizenship groups get a generated plan (PLAN_AUDIENCES=eu turns
 // non-EU plans off again, e.g. while their rules are being reviewed).

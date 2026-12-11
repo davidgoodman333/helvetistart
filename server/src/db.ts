@@ -63,6 +63,11 @@ export function addColumnIfMissing(table: string, column: string, definition: st
   }
 }
 
+// Tables of the first version, no longer used: a fixed list of six tasks and
+// which were done (the plan's own steps and step_progress replaced them).
+// `progress` points to `tasks`, so it goes first.
+db.exec("DROP TABLE IF EXISTS progress; DROP TABLE IF EXISTS tasks;");
+
 addColumnIfMissing("kb_chunks", "authority", "TEXT NOT NULL DEFAULT 'official'");
 // Vectors from different embedding models can't be compared, so each chunk
 // records which model made it. Rows from before this column used nomic-embed-text.

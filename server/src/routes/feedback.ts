@@ -1,4 +1,4 @@
-// The user test's questionnaire behind the "Feedback" button (src/Feedback.tsx):
+// The user test's questionnaire behind the "Feedback" button (src/feedback/Feedback.tsx):
 // sending the answers, and, for the team only, the CSV export and the summary.
 // Storing and scoring them is in user_test.ts.
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import CloseButton from "./CloseButton";
-import { FeedbackAnswers, sendFeedback, Tester } from "./api";
+import CloseButton from "../ui/CloseButton";
+import { FeedbackAnswers, sendFeedback, Tester } from "../lib/api";
 
 // The user test's questionnaire, as in Flatty, shaped by the "User test TEMPLATE"
 // sheet of docs/interviews/user-tests/HelvetiStart_User_Tests.xlsx, in plain language. The item ids are the

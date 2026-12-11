@@ -1,0 +1,36 @@
+# On every push and pull request: the same checks the live updater runs before
+# it puts a commit live (deploy/updater.sh): npm run check, i.e. the frontend
+# build, the type-check of both parts and the backend tests (server/tests/).
+# A failure shows as a red cross on the commit, and GitHub emails whoever pushed.
+# No AI is needed: the tests run without Ollama.
+
+name: Check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+
+      - name: Install the frontend's dependencies
+        run: npm ci
+
+      - name: Install the backend's dependencies
+        run: npm ci
+        working-directory: server
+
+      - name: Build, type-check and test (npm run check)
+        run: npm run check

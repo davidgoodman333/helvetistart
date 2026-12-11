@@ -26,7 +26,7 @@ Testers get a **tester code** (never the team password). Codes: `npm run live:us
 
 ## Updates
 
-While live, the updater checks `origin/main` every 2 minutes. A new commit is built in `~/helvetistart-staging` first (root build + backend type-check; `npm ci` only if a lockfile changed). It goes live only if that passes, and only after nobody has used the app for 5 minutes (it gives up after 30 and tries again later). If `/api/health` fails after the switch, it rolls back. Changed files in `server/knowledge/` are re-ingested; a changed `sources.ts` logs that a manual refresh is recommended. One check by hand: `npm run live:update`. `server/data/`, `site_password.txt` and `tester_codes.txt` are never touched.
+While live, the updater checks `origin/main` every 2 minutes. A new commit is checked in `~/helvetistart-staging` first with `npm run check`: the build, the type-check of both parts and the tests, the same as GitHub's check (`npm ci` only if a lockfile changed). It goes live only if that passes, and only after nobody has used the app for 5 minutes (it gives up after 30 and tries again later). If `/api/health` fails after the switch, it rolls back. Changed files in `server/knowledge/` are re-ingested; a changed `sources.ts` logs that a manual refresh is recommended. One check by hand: `npm run live:update`. `server/data/`, `site_password.txt` and `tester_codes.txt` are never touched.
 
 ## Where things are
 

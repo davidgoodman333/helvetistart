@@ -132,8 +132,6 @@ export type SiteSession = {
 /** Who answers in the chat: the model on the developer's server, or BFH's. */
 export type ChatModel = "local" | "bfh";
 
-export const TESTER_GROUPS: Record<Tester["group"], string> = { W: "EU West", E: "EU East", N: "Non-EU" };
-
 /** Whether the site has a developer password, and whether this device is in the user test. */
 export async function getSiteSession(): Promise<SiteSession> {
   try {
@@ -145,7 +143,7 @@ export async function getSiteSession(): Promise<SiteSession> {
   }
 }
 
-/** The questionnaire behind "Feedback" (src/Feedback.tsx), scored by server/src/user_test.ts. */
+/** The questionnaire behind "Feedback" (src/feedback/Feedback.tsx), scored by server/src/user_test.ts. */
 export type FeedbackAnswers = {
   likert: Record<string, number>;
   choices: Record<string, string>;

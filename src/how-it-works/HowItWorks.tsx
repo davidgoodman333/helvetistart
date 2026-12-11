@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useState } from "react";
-import { getTransparency, Transparency } from "./api";
-import SwissMark from "./SwissMark";
+import { getTransparency, Transparency } from "../lib/api";
+import SwissMark from "../ui/SwissMark";
 
 // "How HelvetiStart works": what happens, in order, from signing in to asking a
 // question, and where each step runs. The figures (sources, models, key facts)

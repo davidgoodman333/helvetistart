@@ -5,8 +5,9 @@
 #   updater.sh --once   one check (npm run live:update)
 #
 # One check: does nothing while frozen. Fetches; if there is a new commit, builds
-# it in a staging worktree (npm ci only when a lockfile changed, the root build,
-# the backend type-check). A failed build is logged and that commit is skipped
+# it in a staging worktree (npm ci only when a lockfile changed, then npm run
+# check: the build, both type-checks and the tests, the same as GitHub's check
+# in .github/workflows/check.yml). A failed check is logged and that commit is skipped
 # until a newer one appears. A passing build waits until nobody has used the app
 # for IDLE_BEFORE_RESTART_SECONDS (giving up after IDLE_GIVE_UP_SECONDS, to retry
 # at a later check), then switches the live copy and restarts the backend; if
@@ -37,9 +38,8 @@ build_in_staging() {
       echo "== build $(git log -1 --format='%h %s') at $(stamp)" &&
       ensure_deps "$STAGING_DIR" &&
       ensure_deps "$STAGING_DIR/server" &&
-      PATH="$NODE_DIR:$PATH" npm run build &&
-      echo "== type-check the backend" &&
-      PATH="$NODE_DIR:$PATH" npx tsc --noEmit -p server &&
+      echo "== npm run check: build, type-check both parts, tests (the same as GitHub's check)" &&
+      PATH="$NODE_DIR:$PATH" npm run check &&
       echo "== passed"
   ) >>"$log" 2>&1; then
     echo "== FAILED" >>"$log"

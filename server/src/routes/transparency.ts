@@ -1,4 +1,4 @@
-// The "How HelvetiStart works" page (src/HowItWorks.tsx): the models, the
+// The "How HelvetiStart works" page (src/how-it-works/HowItWorks.tsx): the models, the
 // sources, the key facts and their review, read live from this server.
 
 import express from "express";

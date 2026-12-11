@@ -3111,7 +3111,7 @@ label + .fixed-field {
   margin: 0;
 }
 
-/* --- User test: the Feedback button and questionnaire (src/Feedback.tsx) --- */
+/* --- User test: the Feedback button and questionnaire (src/feedback/Feedback.tsx) --- */
 
 /* Sidebar icon for "Feedback": a small outlined speech bubble. */
 .nav-icon.nav-feedback::before {
@@ -3392,7 +3392,7 @@ label + .fixed-field {
   padding: 10px 14px;
 }
 
-/* The × in drawers and dialogs (src/CloseButton.tsx), in place of the "Close" link. */
+/* The × in drawers and dialogs (src/ui/CloseButton.tsx), in place of the "Close" link. */
 .modal-close.close-button,
 .drawer-heading .close-button {
   align-items: center;
@@ -3452,7 +3452,7 @@ label + .fixed-field {
 /* --- Motion -----------------------------------------------------------------
    Short, soft transitions so panels and states ease in and out instead of
    switching on and off. One duration and one curve for everything. Closing
-   panels stay for EXIT_MS (src/Presence.tsx) while they fade. */
+   panels stay for EXIT_MS (src/ui/Presence.tsx) while they fade. */
 :root {
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --motion: 0.22s;
@@ -3787,7 +3787,7 @@ label + .fixed-field {
   color: var(--red);
 }
 
-/* --- "How HelvetiStart works" (src/HowItWorks.tsx) -------------------------
+/* --- "How HelvetiStart works" (src/how-it-works/HowItWorks.tsx) -------------------------
    Swiss style: one grid, flush-left type, numbers as the structure, a hairline
    above every step and red only where it marks something. */
 .how-page {
@@ -4254,7 +4254,7 @@ label + .fixed-field {
   width: 2px;
 }
 
-/* Documents as a page (wide screens, src/App.tsx): upload on the left, the
+/* Documents as a page (wide screens, src/dashboard/Dashboard.tsx): upload on the left, the
    kept documents on the right, under one hairline like the plan's sections. */
 .dashboard-main.documents-main {
   animation: fade-in 0.3s ease both;

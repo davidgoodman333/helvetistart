@@ -286,7 +286,7 @@ It prints the URL and a status. Then:
 **How the updater decides to deploy:**
 
 1. It checks `origin/main` every 2 minutes.
-2. It builds a new commit in `~/helvetistart-staging` first: the frontend build plus the backend type-check, with `npm ci` only when a lockfile changed.
+2. It checks a new commit in `~/helvetistart-staging` first with `npm run check` (the build, both type-checks and the tests), with `npm ci` only when a lockfile changed.
 3. It switches only if that passes, and only after nobody has used the app for 5 minutes.
 4. It rolls back if `/api/health` fails after the switch.
 

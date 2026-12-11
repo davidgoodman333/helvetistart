@@ -41,7 +41,7 @@ What a tester gets (`src/site_gate.ts`, `TESTER_API`):
 
 ## The questionnaire
 
-The **Feedback** button (bottom left, `src/Feedback.tsx`) opens it, in plain language, about 5 minutes:
+The **Feedback** button (bottom left, `src/feedback/Feedback.tsx`) opens it, in plain language, about 5 minutes:
 
 | Part | Items | Scored as |
 |---|---|---|

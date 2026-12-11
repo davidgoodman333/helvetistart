@@ -81,7 +81,7 @@ The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md`
 
 | Path | What it holds |
 |---|---|
-| `src/` | The React app. `App.tsx` holds onboarding, the plan, the chat, documents and the profile; `api.ts` calls the backend; `Feedback.tsx` is the user-test questionnaire; `index.css` holds the styles. |
+| `src/` | The React app. `App.tsx` switches between the screens and builds the plan; `onboarding/` holds the sign-in and the questions, `dashboard/` the plan (`PlanView.tsx`, `useRoute.ts`), the chat (`AssistantDrawer.tsx`, `useChat.ts`) and the email draft, `documents/` the document reader, `profile/` "My profile", `how-it-works/` the "How HelvetiStart works" page, `feedback/` the user-test questionnaire, `ui/` the shared screen pieces (icons, header, close button…) and `lib/` the shared logic (`lib/api.ts` calls the backend); `index.css` holds the styles. |
 | `server/src/index.ts`, `app.ts` | `index.ts` starts the backend and its background work; `app.ts` puts the password gate in front of the routes and serves `dist/` when that folder exists. |
 | `server/src/routes/` | The API, one file per part of the app: `account.ts` (login, session, profile), `plan.ts`, `chatbot.ts`, `documents.ts`, `transparency.ts` ("How it works"), `feedback.ts` (the questionnaire) and `admin.ts` (the team's knowledge-base tools). |
 | `server/src/chat/` | How a chat answer is made (`answer.ts`: gather the material, ask the model, check the answer), its checks (`guards.ts`) and what it knows about the app (`about-app.ts`). |
@@ -99,7 +99,7 @@ The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md`
 | `docs/` | [`AI-WORKFLOW.md`](docs/AI-WORKFLOW.md), [`REPRODUCE-LOCAL.md`](docs/REPRODUCE-LOCAL.md), and `interview/` (interview materials). |
 | `report-paper/` | The course report (Word). |
 | `HelvetiStart_Interviews.xlsx` | Interview and user-test sheets. |
-| `.figma/` | Figma Make template tooling, not used by the app at runtime. |
+| `.figma/make/site.json` | The page's title, language and "don't index" setting, which the build puts into `index.html` (`vite.config.ts`). Left from the Figma Make template the project started from. |
 
 ## Quick start (development)
 
@@ -149,6 +149,7 @@ There is no gate in development unless you create `server/site_password.txt` (se
 |---|---|
 | `npm run dev` | Vite dev server (port `$PORT`, default 8443) |
 | `npm run build` | Builds the frontend into `dist/` |
+| `npm run check` | Build, type-check of both parts, and the backend tests. Run it before you push: GitHub (`.github/workflows/check.yml`) and the live updater run exactly this, and the updater puts nothing live that fails it. |
 | `npm run preview` | Serves `dist/` with Vite |
 | `npm run format` | Formats with oxfmt |
 | `npm run live:start` / `live:stop` / `live:restart` / `live:status` | Starts or stops the whole live stack (Ollama, backend, Funnel, `caffeinate`, updater), or shows its status. `live:stop` also backs up the database. |
@@ -233,7 +234,7 @@ Frontend (Vite): `PORT` (default `8443`) and `HELVETISTART_API` (where `/api` an
 
 - **`npm run bench`** builds plans for 13 fixed student profiles. It checks the right steps and forms, the required figures, that every step has a source, and timing (`BENCH_TARGET_SECONDS`).
 - **`npm run eval:retrieval`** asks 35 real student questions and checks whether a source holding the answer is in the top 3 passages.
-- **User-test questionnaire** (`src/Feedback.tsx`): SUS (0–100), TAM usefulness, ease of use and intention (1–5), trust items, and whether HelvetiStart helps with each of eight known problems.
+- **User-test questionnaire** (`src/feedback/Feedback.tsx`): SUS (0–100), TAM usefulness, ease of use and intention (1–5), trust items, and whether HelvetiStart helps with each of eight known problems.
 
 Latest numbers, each with its source:
 

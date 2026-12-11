@@ -11,6 +11,9 @@ import SwissMark from "./SwissMark";
 
 const HOME = import.meta.env.BASE_URL;
 
+const LEAD =
+  "Every step from your first answer to your plan, in order: what happens, where it runs, what the AI does and doesn’t do, and what is kept. The figures on this page are read live from the server.";
+
 /** "2026-12-10 14:56:32" (UTC, from SQLite) as "10 Dec 2026, 15:56". */
 function formatTime(utc: string | null): string {
   if (!utc) return "not yet";
@@ -378,16 +381,21 @@ export default function HowItWorks({
 
       <Content className="how-content">
         <section className="how-hero">
-          <div className="how-title">
-            <div>
-              <h1>How HelvetiStart works.</h1>
+          {embedded ? (
+            // The same title as "My path" and Documents, with the AI button in the same spot.
+            <div className="dashboard-title">
+              <div>
+                <h1>How HelvetiStart works</h1>
+                <p>{LEAD}</p>
+              </div>
+              {askButton}
             </div>
-            {askButton}
-          </div>
-          <p className="how-lead">
-            Every step from your first answer to your plan, in order: what happens, where it runs, what the AI does and
-            doesn’t do, and what is kept. The figures on this page are read live from the server.
-          </p>
+          ) : (
+            <>
+              <h1>How HelvetiStart works.</h1>
+              <p className="how-lead">{LEAD}</p>
+            </>
+          )}
           {failed && (
             <p className="how-error">The live figures couldn’t be loaded. The description below still applies.</p>
           )}

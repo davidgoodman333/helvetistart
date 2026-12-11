@@ -55,6 +55,32 @@ const AiHost = createContext<{ host: "bfh" | "local"; bfhChat: boolean }>({ host
 export const HOW_IT_WORKS_URL = `${import.meta.env.BASE_URL}how-it-works`;
 const isHowPath = () => window.location.pathname.replace(/\/+$/, "").endsWith("/how-it-works");
 
+/** What the dashboard's main area shows, each at its own address. */
+type View = "path" | "how" | "documents";
+const VIEW_URLS: Record<View, string> = {
+  path: import.meta.env.BASE_URL,
+  how: HOW_IT_WORKS_URL,
+  documents: `${import.meta.env.BASE_URL}documents`,
+};
+function viewFromAddress(): View {
+  const path = window.location.pathname.replace(/\/+$/, "");
+  return path.endsWith("/how-it-works") ? "how" : path.endsWith("/documents") ? "documents" : "path";
+}
+
+// Screens with the sidebar (index.css: wider than 1050px) show Documents as a
+// page; narrower ones keep it as a drawer, like the chat and Feedback.
+const WIDE_QUERY = "(min-width: 1051px)";
+function useWideScreen(): boolean {
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE_QUERY).matches);
+  useEffect(() => {
+    const query = window.matchMedia(WIDE_QUERY);
+    const onChange = () => setWide(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return wide;
+}
+
 // The student's choice of chat model, remembered on this device.
 const CHAT_MODEL_KEY = "helvetistart.chatModel";
 
@@ -699,6 +725,9 @@ function formatDay(value: string): string {
         year: "numeric",
       });
 }
+
+const DOCUMENTS_INTRO =
+  "Upload a letter, contract or form in any language. HelvetiStart translates it and explains what it means for you.";
 
 // The usual length of each type of stay. Picking a type of stay picks its
 // length too; the student can still change it.
@@ -1691,26 +1720,43 @@ function Dashboard({
   const openAssistant = () => openDrawer("assistant");
   const anyDrawerOpen = showAssistant || showProfile || showDocuments || showFeedback;
 
-  // The main area shows the plan ("My path") or "How HelvetiStart works", each
-  // at its own address, so the browser's back button and a reload keep it.
-  const [view, setView] = useState<"path" | "how">(() => (isHowPath() ? "how" : "path"));
+  // The main area shows the plan ("My path"), "How HelvetiStart works" or (on
+  // wide screens) Documents, each at its own address, so the browser's back
+  // button and a reload keep it.
+  const [view, setView] = useState<View>(viewFromAddress);
   useEffect(() => {
-    const onHistory = () => setView(isHowPath() ? "how" : "path");
+    const onHistory = () => setView(viewFromAddress());
     window.addEventListener("popstate", onHistory);
     return () => {
       window.removeEventListener("popstate", onHistory);
       // Leaving the dashboard (log out): the address goes back to the start.
-      if (isHowPath()) window.history.replaceState(null, "", import.meta.env.BASE_URL);
+      if (viewFromAddress() !== "path") window.history.replaceState(null, "", import.meta.env.BASE_URL);
     };
   }, []);
-  function showView(next: "path" | "how", section = "") {
+  function showView(next: View, section = "") {
     openDrawer(null);
-    const url = next === "how" ? `${HOW_IT_WORKS_URL}${section ? `#${section}` : ""}` : import.meta.env.BASE_URL;
+    const url = `${VIEW_URLS[next]}${section ? `#${section}` : ""}`;
     if (`${window.location.pathname}${window.location.hash}` !== url) window.history.pushState(null, "", url);
     if (next === view && section) document.getElementById(section)?.scrollIntoView();
     else if (!section) window.scrollTo(0, 0);
     setView(next);
   }
+
+  // Documents: a page on wide screens, a drawer otherwise. Crossing the width
+  // (a resized window, a link opened on a phone) moves it to the other form.
+  const wide = useWideScreen();
+  const openDocuments = () => (wide ? showView("documents") : openDrawer("documents"));
+  useEffect(() => {
+    if (!wide && view === "documents") {
+      window.history.replaceState(null, "", VIEW_URLS.path);
+      setView("path");
+      openDrawer("documents");
+    } else if (wide && showDocuments) {
+      showView("documents");
+    }
+    // showView and openDrawer only set state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wide, view, showDocuments]);
 
   const activeNav = showAssistant
     ? "assistant"
@@ -2060,6 +2106,44 @@ function Dashboard({
     chatStop.current?.abort();
   }
 
+  // Documents, shown as a page on wide screens and as a drawer otherwise.
+  const documentsUpload = (
+    <>
+      <DocumentDropzone onFiles={(files) => upload(files)} disabled={userId == null} />
+      {userId == null && <p className="document-note error">Sign in to upload documents.</p>}
+      {uploadError && <p className="document-note error">{uploadError}</p>}
+    </>
+  );
+  const documentsList = savedDocs.length > 0 && (
+    <>
+      <ul className="urgency-legend" aria-label="Colours show how soon a document is due">
+        {URGENCY_LEGEND.map(([urgency, label]) => (
+          <li key={urgency} className={`urgency-${urgency}`}>
+            {label}
+          </li>
+        ))}
+      </ul>
+      <ul className="document-rows">
+        {savedDocs.map((document) => (
+          <DocumentRow
+            key={document.id}
+            document={document}
+            expanded={expandedDocument === document.id}
+            rowProps={documentRowProps(document.id)}
+            onAsk={() => askAboutDocument(document)}
+            onDelete={() => removeUpload(document.id)}
+          />
+        ))}
+      </ul>
+    </>
+  );
+  const askButton = (
+    <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
+      <EdelweissIcon />
+      Ask HelvetiStart
+    </button>
+  );
+
   // The navigation: in the sidebar on wide screens, in the header's menu otherwise.
   const nav: NavItem[] = [
     {
@@ -2081,7 +2165,7 @@ function Dashboard({
       label: "Documents",
       icon: "nav-lines",
       active: activeNav === "documents",
-      onClick: () => openDrawer("documents"),
+      onClick: openDocuments,
     },
     {
       id: "how",
@@ -2168,15 +2252,28 @@ function Dashboard({
 
         {view === "how" ? (
           <section className="dashboard-main how-main">
-            <HowItWorks
-              embedded
-              askButton={
-                <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
-                  <EdelweissIcon />
-                  Ask HelvetiStart
-                </button>
-              }
-            />
+            <HowItWorks embedded askButton={askButton} />
+          </section>
+        ) : view === "documents" ? (
+          <section className="dashboard-main documents-main">
+            <div className="dashboard-title">
+              <div>
+                <p className="eyebrow">Translate and understand</p>
+                <h1>Documents</h1>
+                <p>{DOCUMENTS_INTRO}</p>
+              </div>
+              {askButton}
+            </div>
+            <div className="documents-page">
+              <div className="documents-page-upload">{documentsUpload}</div>
+              <div className="documents-page-list">
+                {documentsList || (
+                  <p className="documents-empty">
+                    No documents yet. Upload one, or share one in the chat and keep it here.
+                  </p>
+                )}
+              </div>
+            </div>
           </section>
         ) : (
           <section className="dashboard-main">
@@ -2185,10 +2282,7 @@ function Dashboard({
                 <h1>Grüezi{firstName ? `, ${firstName}` : ""}.</h1>
                 <p>Here’s your path to a smooth start in Bern.</p>
               </div>
-              <button ref={titleAskButton} className="assistant-button" type="button" onClick={openAssistant}>
-                <EdelweissIcon />
-                Ask HelvetiStart
-              </button>
+              {askButton}
             </div>
 
             <div className="overview-strip">
@@ -2801,7 +2895,7 @@ function Dashboard({
         )}
       </Presence>
 
-      <Presence show={showDocuments}>
+      <Presence show={showDocuments && !wide}>
         {() => (
           <div className="assistant-drawer documents-drawer">
             <div className="drawer-heading">
@@ -2812,36 +2906,9 @@ function Dashboard({
               <CloseButton onClick={() => openDrawer(null)} />
             </div>
             <section className="documents-section">
-              <p className="profile-intro">
-                Upload a letter, contract or form in any language. HelvetiStart translates it and explains what it means
-                for you.
-              </p>
-              <DocumentDropzone onFiles={(files) => upload(files)} disabled={userId == null} />
-              {userId == null && <p className="document-note error">Sign in to upload documents.</p>}
-              {uploadError && <p className="document-note error">{uploadError}</p>}
-              {savedDocs.length > 0 && (
-                <>
-                  <ul className="urgency-legend" aria-label="Colours show how soon a document is due">
-                    {URGENCY_LEGEND.map(([urgency, label]) => (
-                      <li key={urgency} className={`urgency-${urgency}`}>
-                        {label}
-                      </li>
-                    ))}
-                  </ul>
-                  <ul className="document-rows">
-                    {savedDocs.map((document) => (
-                      <DocumentRow
-                        key={document.id}
-                        document={document}
-                        expanded={expandedDocument === document.id}
-                        rowProps={documentRowProps(document.id)}
-                        onAsk={() => askAboutDocument(document)}
-                        onDelete={() => removeUpload(document.id)}
-                      />
-                    ))}
-                  </ul>
-                </>
-              )}
+              <p className="profile-intro">{DOCUMENTS_INTRO}</p>
+              {documentsUpload}
+              {documentsList}
             </section>
           </div>
         )}

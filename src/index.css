@@ -4263,3 +4263,42 @@ label + .fixed-field {
   top: 4px;
   width: 2px;
 }
+
+/* Documents as a page (wide screens, src/App.tsx): upload on the left, the
+   kept documents on the right, under one hairline like the plan's sections. */
+.dashboard-main.documents-main {
+  animation: fade-in 0.3s ease both;
+}
+
+.documents-main .dashboard-title {
+  align-items: flex-end;
+}
+
+.documents-main .dashboard-title > div > p:last-child {
+  max-width: 560px;
+}
+
+.documents-page {
+  align-items: start;
+  border-top: 1px solid var(--ink);
+  display: grid;
+  gap: 48px;
+  grid-template-columns: minmax(280px, 1fr) 2fr;
+  margin-top: 40px;
+  padding-top: 32px;
+}
+
+.documents-page-upload {
+  position: sticky;
+  top: calc(var(--header) + 24px);
+}
+
+.documents-page-list .urgency-legend {
+  margin-top: 0;
+}
+
+.documents-empty {
+  color: var(--muted);
+  font-size: 15px;
+  margin: 0;
+}

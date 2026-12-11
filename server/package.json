@@ -10,7 +10,8 @@
     "bench": "tsx scripts/plan-bench.ts",
     "eval:retrieval": "tsx scripts/retrieval-eval.ts",
     "facts": "tsx scripts/facts-review.ts",
-    "usertest": "tsx src/user_test.ts"
+    "usertest": "tsx src/user_test.ts",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.1.0",

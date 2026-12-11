@@ -7,8 +7,8 @@
 //   npm run facts -- reject <id> ...    reject facts
 //
 // Works on the database directly; the backend doesn't need to be running. If
-// it is running, restart it afterwards (or approve through POST
-// /api/kb/facts/<id>/approve) so stored plan steps are rewritten with the facts.
+// it is running, restart it afterwards (live copy: npm run live:restart), so
+// stored plan steps are rewritten with the facts.
 
 import { loadFacts, reviewFact } from "../src/facts.js";
 

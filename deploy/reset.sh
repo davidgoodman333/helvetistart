@@ -66,7 +66,6 @@ main() {
     DELETE FROM user_documents;
     DELETE FROM chat_messages;
     DELETE FROM step_progress;
-    DELETE FROM progress;
     DELETE FROM profiles;
     DELETE FROM users;
     $results_sql

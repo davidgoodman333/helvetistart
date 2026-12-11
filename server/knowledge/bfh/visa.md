@@ -1,6 +1,6 @@
 # BFH Business School: visa requirements and financial proof
 
-From the BFH Business School International Office: the Incoming Exchange Student Journey handbook (visa requirements) and the Mobility Factsheet 2026/27 (visa and financial proof).
+From the BFH Business School International Office: the Incoming Exchange Student Journey handbook (visa requirements) and the Mobility Factsheet 2026/27 (visa and financial proof); where to apply and the nationalities without a visa from BFH's page for foreign students.
 
 ## Who needs a visa
 
@@ -8,9 +8,15 @@ To enter Switzerland, foreign nationals need a valid travel document recognised 
 
 ## What non-EU/EFTA nationals do
 
-Checking your visa requirements is mandatory: contact the Swiss embassy or consulate in your home country at least 3 months before your planned arrival to confirm the requirements and submit your application. In BFH's student journey the visa application comes right after the Letter of Acceptance: apply 3 to 4 months before arrival, in May for the autumn semester or in November for the spring semester. You cannot study in Switzerland on a tourist visa.
+Checking your visa requirements is mandatory: contact the Swiss embassy or consulate in your country of residence (where you live, which is not always the country of your passport) at least 3 months before your planned arrival to confirm the requirements and submit your application. For a stay longer than 90 days this is a Type D national visa; you may not enter Switzerland on a Type C Schengen visa (tourist, visitor). In BFH's student journey the visa application comes right after the Letter of Acceptance: apply 3 to 4 months before arrival, in May for the autumn semester or in November for the spring semester. You cannot study in Switzerland on a tourist visa.
 
 Documents usually needed for the visa application: your Letter of Acceptance; a valid passport; a rental agreement for your accommodation in Switzerland; and proof of sufficient financial means, at least CHF 1,500 per month. Because the rental agreement is part of the visa application, students who need a visa have to secure their accommodation very early.
+
+## Nationalities without a visa, according to BFH
+
+According to BFH, students from Brunei, Japan, Malaysia, New Zealand and Singapore don't need a visa. Before entering Switzerland or within 14 days of arrival, they must still contact the immigration authorities of their Swiss municipality and submit the same documents as students who need a visa. This list is BFH's; other sources, such as other universities, may list different countries. If in doubt, ask the Swiss embassy or consulate in your country of residence, or the State Secretariat for Migration (SEM).
+
+Source: BFH, "Foreign students" (https://www.bfh.ch/en/studies/international-study/foreign-students/), sections "Students from Brunei, Japan, Malaysia, New Zealand and Singapore" and "Students from non-EU/EFTA countries".
 
 ## Proof of sufficient financial means
 

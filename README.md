@@ -82,13 +82,16 @@ The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md`
 | Path | What it holds |
 |---|---|
 | `src/` | The React app. `App.tsx` holds onboarding, the plan, the chat, documents and the profile; `api.ts` calls the backend; `Feedback.tsx` is the user-test questionnaire; `index.css` holds the styles. |
-| `server/src/index.ts` | The API: login, profile, plan stream, chat with tools, documents, ingest, key facts. It serves `dist/` when that folder exists. |
+| `server/src/index.ts`, `app.ts` | `index.ts` starts the backend and its background work; `app.ts` puts the password gate in front of the routes and serves `dist/` when that folder exists. |
+| `server/src/routes/` | The API, one file per part of the app: `account.ts` (login, session, profile), `plan.ts`, `chatbot.ts`, `documents.ts`, `transparency.ts` ("How it works"), `feedback.ts` (the questionnaire) and `admin.ts` (the team's knowledge-base tools). |
+| `server/src/chat/` | How a chat answer is made (`answer.ts`: gather the material, ask the model, check the answer), its checks (`guards.ts`) and what it knows about the app (`about-app.ts`). |
+| `server/src/refresh.ts` | Re-reading the sources: the full refresh and the daily schedule. |
 | `server/src/plan-rules.ts`, `plan.ts` | Which steps a student gets, and the plan workflow: evidence, one model call per step, checks, stored steps, writing steps ahead of time. |
 | `server/src/sources.ts`, `knowledge.ts` | The source list, and reading, splitting, embedding and searching it. |
 | `server/src/facts.ts`, `grounding.ts`, `tools.ts` | Key facts, the number checks, and the chat's tools. |
 | `server/src/documents.ts` | Document upload and reading: PDF text, and scanned pages through the vision model. |
 | `server/src/forms.ts`, `citizenship.ts`, `bfh-calendar.ts`, `allowlist.ts` | Official forms list, EU/EFTA classification, BFH semester dates, allowed source hosts. |
-| `server/src/accounts.ts`, `site_gate.ts`, `tester_codes.ts`, `user_test.ts` | Student accounts and own-data-only access, the team password gate, tester codes, and the questionnaire and its results. |
+| `server/src/auth.ts`, `site_gate.ts`, `tester_codes.ts`, `user_test.ts` | The student login (passwords, the login cookie, own-data-only access), the team password gate, tester codes, and the questionnaire and its results. |
 | `server/src/live_status.ts`, `db.ts`, `llm.ts` | Idle status for the live updater, the SQLite schema, the Ollama client. |
 | `server/knowledge/` | Coordinator notes. `bfh/` holds eleven notes from the BFH International Office's material. |
 | `server/scripts/` | `plan-bench.ts`, `retrieval-eval.ts`, `facts-review.ts` (see [Scripts](#scripts)). |
@@ -166,7 +169,8 @@ The `live:*` scripts act on the live clone (`~/helvetistart-live` by default). S
 | `npm start` | Backend without reload |
 | `npm run bench` | Plan benchmark against a running backend (`API_BASE`, default `http://localhost:3001`) |
 | `npm run eval:retrieval` | Search test; needs Ollama but not the backend |
-| `npm run facts` | Lists key facts with quotes; `-- approve <id> …`, `-- reject <id> …` or `-- approve all-pending` |
+| `npm test` | The tests in `server/tests/` (a few seconds; no AI needed) |
+| `npm run facts` | Lists key facts with quotes; `-- approve <id> …`, `-- reject <id> …` or `-- approve all-pending`. Restart the backend afterwards, so the plan steps use them. |
 | `npm run usertest -- …` | `codes add S0W S0E S0N`, `codes list`, `participants`, `summary`, `export results.csv` |
 
 ## Configuration
@@ -254,7 +258,7 @@ For the user test, HelvetiStart ran from one MacBook: Ollama and the backend loc
 - **BFH Business School only.** Only incoming exchange and double-degree students get the *At BFH* section (`plan-rules.ts`). Bachelor's degree students get the Switzerland steps only, so the section tabs don't appear for them.
 - **Canton of Bern only.** Zürich and Vaud are shown as "coming soon".
 - **Key facts need a person.** Extracted figures are used only after someone approves them with `npm run facts`.
-- **Sources change.** A new ingest can give different passages. The live copy doesn't refresh automatically (`SOURCE_REFRESH_HOURS=0`).
+- **Sources change.** A new ingest can give different passages. The live copy re-reads the sources once a day (`SOURCE_REFRESH_HOURS=24`); a key fact whose figure changed goes back to pending until someone approves it (`npm run live:facts`).
 - **The checks cover numbers, deadlines and documents only.** A wrong claim without a number can still get through (`docs/AI-WORKFLOW.md` §7).
 - **BFH dates are hand-maintained** in `server/src/bfh-calendar.ts` and need updating each semester.
 - **Tested on macOS with Apple Silicon only.**

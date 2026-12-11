@@ -18,7 +18,7 @@ Testers get a **tester code** (never the team password). Codes: `npm run live:us
 
 ## Refreshing the sources and approving key facts
 
-`npm run live:refresh` re-reads every source and re-extracts the key facts (about 10 minutes; the app stays usable). Then `npm run live:facts` lists the facts with their quotes, and `npm run live:facts -- approve <id> …` (or `reject`) decides them; the running backend then rewrites the affected plan steps. There is no automatic refresh on this machine (`SOURCE_REFRESH_HOURS=0`).
+`npm run live:refresh` re-reads every source and re-extracts the key facts (about 10 minutes; the app stays usable). Then `npm run live:facts` lists the facts with their quotes, and `npm run live:facts -- approve <id> …` (or `reject`) decides them; then `npm run live:restart`, so the backend rewrites the affected plan steps. The backend also re-reads the sources by itself once a day, when nobody has used the app for 10 minutes (`SOURCE_REFRESH_HOURS=24`).
 
 ## Reset (a clean user test)
 

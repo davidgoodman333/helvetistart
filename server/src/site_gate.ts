@@ -48,8 +48,8 @@ const KEY = crypto.createHash("sha256").update(`helvetistart-site-gate:${PASSWOR
 const TESTER_KEY = crypto.createHash("sha256").update(`helvetistart-tester:${PASSWORD}`).digest();
 
 // What a tester (an entrance code, no password) may use: what the app needs for
-// the test. Not: ingest, key-fact review, source changes, forms, old task
-// progress, or the questionnaire export.
+// the test. Not: the team's tools (routes/admin.ts: ingest, the key facts,
+// source changes) or the questionnaire export.
 const TESTER_API = new RegExp(
   "^/api/(health|warmup|session|login|logout|citizenship/classify|kb/status|transparency|assistant" +
     "|plan/(stream|prepare|feedback)|profile/\\d+|chat/\\d+|steps-done/\\d+" +
@@ -213,7 +213,7 @@ export async function siteGate(req: Request, res: Response, next: NextFunction) 
     // "Lock site" for the team, or "End test session" for a tester.
     res.clearCookie(COOKIE, { path: "/" });
     res.clearCookie(testerCodes.COOKIE, { path: "/" });
-    res.clearCookie("helvetistart_user", { path: "/" }); // and the student login (accounts.ts)
+    res.clearCookie("helvetistart_user", { path: "/" }); // and the student login (auth.ts)
     return res.redirect(303, "/");
   }
 

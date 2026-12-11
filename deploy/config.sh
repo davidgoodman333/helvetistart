@@ -34,7 +34,7 @@ OLLAMA_SETTINGS=(
 # by default, so no BFH chat option). Everything not listed
 # keeps its default (server/.env.example).
 BACKEND_SETTINGS=(
-  SOURCE_REFRESH_HOURS=0   # no automatic refresh: npm run live:refresh by hand
+  SOURCE_REFRESH_HOURS=24  # re-read the sources once a day, when nobody has used the app for 10 minutes
   PLAN_PREWARM=true
 )
 # config.local.sh may add EXTRA_BACKEND_SETTINGS=(NAME=value ...).

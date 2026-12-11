@@ -254,7 +254,8 @@ The checks compare numbers, deadlines and document names with the evidence. They
 | `server/src/knowledge.ts` | Reading, splitting, embedding and searching the sources |
 | `server/src/facts.ts` | Key facts: extraction, second review, approval, enforcement |
 | `server/src/grounding.ts` | The number checks |
-| `server/src/index.ts` | The API, including the chat and its tool loop |
+| `server/src/routes/` | The API, one file per part of the app (`chatbot.ts` is the chat's) |
+| `server/src/chat/answer.ts` | The chat: its material, the tool loop and the checks on its answer (`chat/guards.ts`) |
 | `server/scripts/plan-bench.ts` | Plan benchmark |
 | `server/scripts/retrieval-eval.ts` | Search test |
 | `server/scripts/facts-review.ts` | Fact review |

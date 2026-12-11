@@ -777,3 +777,9 @@ export async function preparePlan(profile: Profile, audience: Audience, answered
 
 /** Is `status` a group plans exist for? (Helper for the routes.) */
 export const planAudience = (status: unknown): Audience | null => audienceFor(str(status));
+
+// Which citizenship groups get a generated plan (PLAN_AUDIENCES=eu turns
+// non-EU plans off again, e.g. while their rules are being reviewed).
+export const PLAN_AUDIENCES = new Set(
+  (process.env.PLAN_AUDIENCES ?? "eu,non-eu").split(",").map((s) => s.trim()),
+);

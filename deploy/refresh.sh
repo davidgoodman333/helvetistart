@@ -34,6 +34,7 @@ main() {
   say "Now review the key facts (only approved ones are used):"
   say "  npm run live:facts                         # list them with their quotes"
   say "  npm run live:facts -- approve <id> ...     # or: reject <id> ..."
+  say "  npm run live:restart                       # so the plan steps use the approved facts"
 }
 
 main "$@"

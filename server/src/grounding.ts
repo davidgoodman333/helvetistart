@@ -79,3 +79,24 @@ export function quantities(text: string): Quantity[] {
   }
   return found;
 }
+
+// Chat answers are checked sentence by sentence: a sentence whose
+// number isn't in the context or the student's answers is removed, because the
+// model filled it in from memory (e.g. another country's hour limit).
+// Citation markers like [3] are not facts and are ignored.
+export function dropUnsupportedNumbers(answer: string, sourceText: string): string {
+  let dropped = false;
+  const kept = answer.split("\n").flatMap((line) => {
+    // A bullet or numbered-list marker is formatting, not a fact: keep it aside.
+    const [, marker = "", body = line] = line.match(/^(\s*(?:[-*•]|\d+[.)])\s+)(.*)$/) ?? [];
+    const sentences = body.trim().split(/(?<=[.!?])\s+/).filter(Boolean).filter((sentence) => {
+      const ok = numbersSupported(sentence.replace(/\[\d+(?:\s*,\s*\d+)*\]/g, ""), sourceText);
+      if (!ok) dropped = true;
+      return ok;
+    });
+    if (sentences.length === 0) return body.trim() ? [] : [line]; // the whole line went
+    return [marker + sentences.join(" ")];
+  });
+  if (!dropped) return answer;
+  return `${kept.join("\n").replace(/\n{3,}/g, "\n\n").trim()}\n\nI left out a figure I couldn't find in the official sources — check the source for exact numbers.`;
+}

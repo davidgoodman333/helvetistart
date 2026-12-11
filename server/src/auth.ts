@@ -112,8 +112,12 @@ export function logOut(res: Response) {
   res.clearCookie(COOKIE, { path: "/" });
 }
 
+/** Is there an account with this id? */
+export const userExists = (userId: number) =>
+  Number.isInteger(userId) && !!db.prepare("SELECT id FROM users WHERE id = ?").get(userId);
+
 // Routes that belong to one user, by the id in the path.
-const OWN_DATA = /^\/api\/(profile|progress|chat|steps-done|documents)\/(\d+)/;
+const OWN_DATA = /^\/api\/(profile|chat|steps-done|documents)\/(\d+)/;
 
 /**
  * Express middleware (after express.json): a user's routes only answer for the

@@ -29,14 +29,13 @@
 //   npm run usertest -- export results.csv      # every answer, for the appendix
 //
 // The team can also download the CSV at /api/tester/responses.csv and see the
-// summary at /api/tester/summary (testers can't).
+// summary at /api/tester/summary (testers can't). Those routes, and the one
+// the questionnaire is sent to, are in routes/feedback.ts.
 
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import express from "express";
 import { db } from "./db.js";
-import { currentTester, isDeveloper } from "./site_gate.js";
 import * as testerCodes from "./tester_codes.js";
 
 export const SUS = Array.from({ length: 10 }, (_, i) => `sus${i + 1}`);
@@ -79,7 +78,7 @@ db.exec(`
   );
 `);
 
-function saveResponse(participant: string, group: string, answers: Stored) {
+export function saveResponse(participant: string, group: string, answers: Stored) {
   db.transaction(() => {
     // A tester who sends the questionnaire again replaces their earlier answers.
     if (participant) db.prepare("DELETE FROM test_responses WHERE participant = ?").run(participant);
@@ -98,52 +97,6 @@ function responses(): Row[] {
     .prepare("SELECT * FROM test_responses ORDER BY participant = '', participant, submitted_at")
     .all() as (Omit<Row, "answers"> & { answers: string })[]).map((row) => ({ ...row, answers: JSON.parse(row.answers) }));
 }
-
-const isAnswer = (value: unknown) => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 5;
-const sameKeys = (object: Record<string, unknown>, keys: string[]) =>
-  Object.keys(object).length === keys.length && keys.every((key) => key in object);
-
-export const userTestRouter = express.Router();
-
-userTestRouter.post("/api/tester/responses", (req, res) => {
-  const likert = (req.body?.likert ?? {}) as Record<string, unknown>;
-  const choices = (req.body?.choices ?? {}) as Record<string, unknown>;
-  const open = (req.body?.open ?? {}) as Record<string, unknown>;
-  const incomplete = () => res.status(400).json({ error: "Please answer every question.", code: "incomplete" });
-
-  const uploaded = choices.uploaded_doc;
-  if (uploaded !== "yes" && uploaded !== "no") return incomplete();
-  const likertIds = [...LIKERT, ...(uploaded === "yes" ? DOCUMENT_LIKERT : [])];
-  if (!sameKeys(likert, likertIds) || !likertIds.every((id) => isAnswer(likert[id]))) return incomplete();
-  const choiceIds = ["uploaded_doc", ...FIT];
-  if (!sameKeys(choices, choiceIds) || !FIT.every((id) => FIT_CHOICES.includes(String(choices[id])))) {
-    return incomplete();
-  }
-  const text = (value: unknown) => String(value ?? "").trim().slice(0, 4000);
-  const tester = currentTester(req);
-  saveResponse(tester?.id ?? "", tester?.group ?? "", {
-    likert: likert as Record<string, number>,
-    choices: choices as Record<string, string>,
-    open: Object.fromEntries(OPEN.map((key) => [key, text(open[key])])),
-  });
-  res.status(201).json({ ok: true });
-});
-
-// The team only: the site gate keeps testers away from these, and without a gate
-// (a developer laptop) everything is open anyway.
-userTestRouter.get("/api/tester/responses.csv", (req, res) => {
-  if (!isDeveloper(req)) return res.status(403).json({ error: "For the team only." });
-  res
-    .set("Content-Disposition", 'attachment; filename="helvetistart-user-test.csv"')
-    .set("Cache-Control", "no-store")
-    .type("text/csv; charset=utf-8")
-    .send(exportCsv());
-});
-
-userTestRouter.get("/api/tester/summary", (req, res) => {
-  if (!isDeveloper(req)) return res.status(403).json({ error: "For the team only." });
-  res.set("Cache-Control", "no-store").type("text/plain; charset=utf-8").send(summary());
-});
 
 /** Brooke (1996): odd items count (answer - 1), even items (5 - answer); the sum times 2.5. */
 export function susScore(likert: Record<string, number>): number {

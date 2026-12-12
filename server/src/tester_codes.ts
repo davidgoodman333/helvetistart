@@ -37,13 +37,7 @@ const PARTICIPANT = /^T\d{2,5}$/;
 
 export type Tester = { id: string; group: Group };
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS testers (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT, -- participant T01, T02, ...: one per entered code
-    test_group TEXT NOT NULL,                     -- W, E or N, from the entrance code
-    entered_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
+// The table (testers) is in migrations.ts.
 
 /** The next participant number ("T07") for someone who just entered an entrance code. */
 export function newTester(group: Group): string {

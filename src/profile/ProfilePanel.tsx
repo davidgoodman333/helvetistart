@@ -31,12 +31,14 @@ export default function ProfilePanel({
   onSave,
   onRebuildPlan,
   onLogout,
+  onDeleteAccount,
   /** Absent in the user test, where "End test session" does it. */
 }: {
   profile: Profile;
   userId: number | null;
   onClose: () => void;
   onLogout?: () => void;
+  onDeleteAccount?: () => Promise<void>;
   onSave: (draft: Profile) => Promise<void>;
   onRebuildPlan: () => void;
 }) {
@@ -219,6 +221,56 @@ export default function ProfilePanel({
           <LogoutIcon /> Log out
         </button>
       )}
+      {onDeleteAccount && <DeleteAccount onDelete={onDeleteAccount} />}
+    </div>
+  );
+}
+
+/**
+ * "Delete my account", below "Log out": asks once, then deletes the account and
+ * everything stored with it (profile, plan progress, chat, documents).
+ */
+function DeleteAccount({ onDelete }: { onDelete: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  if (!asking) {
+    return (
+      <button className="delete-account-link" type="button" onClick={() => setAsking(true)}>
+        Delete my account
+      </button>
+    );
+  }
+  return (
+    <div className="delete-account" role="alertdialog" aria-labelledby="delete-account-title">
+      <p id="delete-account-title">
+        <strong>Delete your account?</strong> Your profile, plan progress, chat and documents are deleted from
+        HelvetiStart for good. This can't be undone.
+      </p>
+      {failed && <p className="delete-account-error">That didn't work. Please try again.</p>}
+      <div className="delete-account-actions">
+        <button
+          className="delete-account-confirm"
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setFailed(false);
+            try {
+              await onDelete();
+            } catch {
+              setFailed(true);
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Deleting…" : "Delete for good"}
+        </button>
+        <button className="delete-account-cancel" type="button" disabled={busy} onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

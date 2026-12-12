@@ -11,32 +11,44 @@
 // for the user in that cookie, so knowing someone's email or id isn't enough.
 // "Log out" clears the cookie.
 //
-// The HMAC key is random, made once and kept in the database: restarting the
-// server keeps everyone logged in. Deleting the row logs everyone out.
+// The HMAC key is random, made once and kept in its own file next to the
+// database (server/data/login.key, readable only by its owner), never in the
+// database itself: database backups must not hold a key that can sign anyone's
+// login. Restarting the server keeps everyone logged in; deleting the file logs
+// everyone out (do that if a backup from before December 2026 leaks: those
+// still held the key).
 
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
-import { db } from "./db.js";
+import { dataDir, db } from "./db.js";
 
 export const COOKIE = "helvetistart_user";
 const DAYS = Number(process.env.HELVETISTART_LOGIN_DAYS ?? 30);
 export const MIN_PASSWORD = 8;
 
-// The password column, added to databases made before passwords existed.
-const columns = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
-if (!columns.some((column) => column.name === "password_hash")) {
-  db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT");
-}
+// The password_hash column is in migrations.ts.
 
-db.exec(`CREATE TABLE IF NOT EXISTS app_secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)`);
-function secret(): Buffer {
-  const row = db.prepare("SELECT value FROM app_secrets WHERE name = 'login'").get() as { value: string } | undefined;
-  if (row) return Buffer.from(row.value, "hex");
-  const value = crypto.randomBytes(32).toString("hex");
-  db.prepare("INSERT OR IGNORE INTO app_secrets (name, value) VALUES ('login', ?)").run(value);
-  return secret();
+export const KEY_FILE = process.env.HELVETISTART_LOGIN_KEY_FILE ?? path.join(dataDir, "login.key");
+
+function loginKey(): Buffer {
+  if (!fs.existsSync(KEY_FILE)) {
+    // Until December 2026 the key was in the database (app_secrets): move it
+    // to the file, so nobody is logged out. Otherwise make a new one.
+    const old = db.prepare("SELECT value FROM app_secrets WHERE name = 'login'").get() as { value: string } | undefined;
+    try {
+      fs.writeFileSync(KEY_FILE, old?.value ?? crypto.randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; // made at the same moment by another start
+    }
+  }
+  db.prepare("DELETE FROM app_secrets WHERE name = 'login'").run();
+  const key = fs.readFileSync(KEY_FILE, "utf8").trim();
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error(`${KEY_FILE} isn't a login key: delete it to make a new one.`);
+  return Buffer.from(key, "hex");
 }
-const KEY = secret();
+const KEY = loginKey();
 
 // --- Passwords ---------------------------------------------------------------
 

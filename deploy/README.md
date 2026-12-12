@@ -24,16 +24,20 @@ Testers get a **tester code** (never the team password). Codes: `npm run live:us
 
 `npm run live:reset` exports the results (CSV, participants, summary) to `deploy/exports/`, backs up the database, asks you to type `RESET`, then deletes users, profiles, chats, documents, progress, testers and questionnaire answers. Knowledge base, key facts and stored plan steps stay. `npm run live:reset -- --keep-results` keeps testers and answers. Participant numbers continue (T07, T08, …).
 
+## Restoring a backup
+
+`npm run live:restore` lists the backups (newest first, with how many users, chat messages and documents each holds). `npm run live:restore -- <name>` checks that backup, backs up the current database first (`before-restore`, so a restore can be undone the same way), asks you to type `RESTORE`, then stops the backend, puts the backup in place and starts the backend again. Everything written since the backup was made is lost. An older backup's structure is brought up to date when the backend starts (`server/src/migrations.ts`). Tested in December 2026 with the live backup of 11 December, in a copy outside the live folder.
+
 ## Updates
 
-While live, the updater checks `origin/main` every 2 minutes. A new commit is checked in `~/helvetistart-staging` first with `npm run check`: the build, the type-check of both parts and the tests, the same as GitHub's check (`npm ci` only if a lockfile changed). It goes live only if that passes, and only after nobody has used the app for 5 minutes (it gives up after 30 and tries again later). If `/api/health` fails after the switch, it rolls back. Changed files in `server/knowledge/` are re-ingested; a changed `sources.ts` logs that a manual refresh is recommended. One check by hand: `npm run live:update`. `server/data/`, `site_password.txt` and `tester_codes.txt` are never touched.
+While live, the updater checks `origin/main` every 2 minutes. A new commit is checked in `~/helvetistart-staging` first with `npm run check`: the build, the type-check of both parts and the tests, the same as GitHub's check (`npm ci` only if a lockfile changed). It goes live only if that passes, and only after nobody has used the app for 5 minutes (it gives up after 30 and tries again later). The database is backed up first (no backup, no update): a new version may change the database's structure when it starts (`server/src/migrations.ts`). If `/api/health` fails after the switch, it rolls back the code; the rollback doesn't undo a database change, which is why migrations only add things. Changed files in `server/knowledge/` are re-ingested; a changed `sources.ts` logs that a manual refresh is recommended. One check by hand: `npm run live:update`. `server/data/`, `site_password.txt` and `tester_codes.txt` are never touched.
 
 ## Where things are
 
 | | |
 |---|---|
 | Logs | `~/helvetistart-live/deploy/logs/`: `backend.log`, `ollama.log`, `updater.log`, `build-<commit>.log`, `refresh-*.json` |
-| Backups | `~/helvetistart-live/deploy/backups/` (`npm run live:backup` makes one; `live:stop` too) |
+| Backups | `~/helvetistart-live/deploy/backups/`: automatic once a day while live and before every update; `npm run live:backup` and `live:stop` make one too. Backups older than 14 days are deleted (`BACKUP_KEEP_DAYS` in `deploy/config.sh`), so a deleted account is gone from them within 14 days. |
 | Exports | `~/helvetistart-live/deploy/exports/` |
 | Freeze flag, pids, last update | `~/helvetistart-live/deploy/state/` |
 

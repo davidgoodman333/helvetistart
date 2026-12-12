@@ -5,12 +5,12 @@ HelvetiStart helps incoming **exchange and double-degree students at BFH Busines
 It has five parts:
 
 - **Personal plan**, in two sections: *In Switzerland* (permit, registration, insurance, money, housing) and *At BFH* (IS-Academia, Learning Agreement, Welcome Days, exams). It shows the deadlines worked out from your arrival date.
-- **Chat assistant** that answers from the official sources and shows which ones it used.
+- **Chat assistant** that answers from the official sources and shows which ones it used. The student chooses who answers: A, the local model (the default), or B, BFH's model, when the server has a key for it.
 - **Document reader**: upload a letter, form or photo (PDF, PNG, JPG, TXT, MD or CSV) and get a plain-English explanation.
 - **Accounts**, so a student can come back to their plan.
 - **User-test mode**: a gate password for the team, entrance codes for testers, and a feedback questionnaire.
 
-All AI runs **locally** through [Ollama](https://ollama.com). No student data is sent to an outside AI service.
+The AI runs **locally** through [Ollama](https://ollama.com): the plan, the document reader, the search and chat option A send nothing to an outside AI service. Only chat option B does: with B, the question, the last few messages, the onboarding answers without the first name (citizenship, age, studies, arrival date…) and the passages it is answered from go to BFH's inference service (see [Access and privacy](#access-and-privacy)).
 
 > Built for the course *AI Applications in Industry* at BFH, December 2026.
 
@@ -43,6 +43,7 @@ flowchart LR
         backend <--> ollama
     end
     sources["Official sources<br/>(SEM, Canton and City of Bern,<br/>BAG, BFH) + server/knowledge/"] -->|ingest: fetch, split, embed| backend
+    backend -.->|"chat option B only"| bfh["BFH inference service<br/>(optional, needs a key)"]
 ```
 
 - The **frontend** is a React app (`src/`). In development it runs on Vite. Once built, the backend serves it from `dist/`, so the whole site is one port.
@@ -72,7 +73,7 @@ flowchart LR
 |---|---|
 | Frontend | React `^19.0.0`, TypeScript `^5.7.0`, Vite `^8.0.5`, Tailwind CSS `^4.0.0` (`@tailwindcss/vite`), oxfmt for formatting |
 | Backend | Node.js 22 (`.mise.toml`), Express `^4.21.2`, better-sqlite3 `^11.8.1`, tsx `^4.19.2`, unpdf `^1.9.1` and `@napi-rs/canvas` `^1.1.0` (PDF text and page images), cors `^2.8.5` |
-| AI | Ollama with `qwen3:8b`, `bge-m3`, `qwen3-vl:8b` |
+| AI | Ollama with `qwen3:8b`, `bge-m3`, `qwen3-vl:8b`; optionally BFH's inference service (`qwen3.8-27b`) for chat option B |
 | Live hosting | Tailscale Funnel, plus the Bash scripts in `deploy/` |
 
 The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md` and parts of `vite.config.ts` come from.
@@ -92,13 +93,11 @@ The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md`
 | `server/src/documents.ts` | Document upload and reading: PDF text, and scanned pages through the vision model. |
 | `server/src/forms.ts`, `citizenship.ts`, `bfh-calendar.ts`, `allowlist.ts` | Official forms list, EU/EFTA classification, BFH semester dates, allowed source hosts. |
 | `server/src/auth.ts`, `site_gate.ts`, `tester_codes.ts`, `user_test.ts` | The student login (passwords, the login cookie, own-data-only access), the team password gate, tester codes, and the questionnaire and its results. |
-| `server/src/live_status.ts`, `db.ts`, `llm.ts` | Idle status for the live updater, the SQLite schema, the Ollama client. |
+| `server/src/live_status.ts`, `db.ts`, `migrations.ts`, `llm.ts` | Idle status for the live updater, opening the SQLite database, every table as numbered migrations (each runs once, at start-up), the Ollama client. |
 | `server/knowledge/` | Coordinator notes. `bfh/` holds eleven notes from the BFH International Office's material. |
 | `server/scripts/` | `plan-bench.ts`, `retrieval-eval.ts`, `facts-review.ts` (see [Scripts](#scripts)). |
 | `deploy/` | Scripts for running the live copy from a laptop, and its runbook [`deploy/README.md`](deploy/README.md). |
-| `docs/` | [`AI-WORKFLOW.md`](docs/AI-WORKFLOW.md), [`REPRODUCE-LOCAL.md`](docs/REPRODUCE-LOCAL.md), and `interview/` (interview materials). |
-| `report-paper/` | The course report (Word). |
-| `HelvetiStart_Interviews.xlsx` | Interview and user-test sheets. |
+| `docs/` | [`AI-WORKFLOW.md`](docs/AI-WORKFLOW.md), [`REPRODUCE-LOCAL.md`](docs/REPRODUCE-LOCAL.md), `interviews/` (the student, expert and user-test workbooks, the interviewee info sheet, and the sample letters for the user test) and `report-paper/` (the course report, Word). |
 | `.figma/make/site.json` | The page's title, language and "don't index" setting, which the build puts into `index.html` (`vite.config.ts`). Left from the Figma Make template the project started from. |
 
 ## Quick start (development)
@@ -156,7 +155,8 @@ There is no gate in development unless you create `server/site_password.txt` (se
 | `npm run live:freeze` / `live:unfreeze` | Pauses or resumes automatic updates |
 | `npm run live:update` | One update check by hand |
 | `npm run live:refresh` | Re-reads every source and re-extracts the key facts |
-| `npm run live:backup` | Backs up the live database |
+| `npm run live:restore` | Lists the backups; `-- <name>` puts one back (backs up the current database first, asks you to type `RESTORE`) |
+| `npm run live:backup` | Backs up the live database (the updater also does, daily and before every update; backups older than 14 days are deleted) |
 | `npm run live:reset` | Exports the results, backs up, then deletes user and test data (asks you to type `RESET`). Add `-- --keep-results` to keep testers and answers. |
 | `npm run live:facts` / `live:usertest` | Run the `facts` and `usertest` scripts below against the live copy |
 
@@ -176,7 +176,7 @@ The `live:*` scripts act on the live clone (`~/helvetistart-live` by default). S
 
 ## Configuration
 
-The backend reads **real environment variables only**. It does not load a `.env` file. Set the variables in the shell, or through `deploy/config.sh` for the live copy. [`server/.env.example`](server/.env.example) explains each one in more detail.
+The backend reads its settings from environment variables and from `server/.env`, if there is one (git-ignored; copy `server/.env.example`). A variable set in the shell wins over the file. For the live copy, `deploy/config.sh` sets them. [`server/.env.example`](server/.env.example) explains each one in more detail.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -195,6 +195,12 @@ The backend reads **real environment variables only**. It does not load a `.env`
 | `PLAN_PREWARM` | `true` | Writes every possible step in the background after start-up or ingest |
 | `PLAN_AUDIENCES` | `eu,non-eu` | Citizenship groups that get a generated plan (`eu` turns non-EU plans off) |
 | `CHAT_TOOLS` | `true` | Lets the chat call tools |
+| `APP_INFO` | `auto` | Questions about the app itself get a description of it: `auto` (when the question is about the app), `always` or `off` |
+| `BFH_API_KEY` | *(unset)* | Key for BFH's inference service. Set: chat option B is offered. Unset: only option A (the local model). Keep it in `server/.env`, never in git. |
+| `BFH_URL` | `https://inference.proxy.ti.bfh.ch/v1` | Where BFH's inference service is |
+| `BFH_CHAT_MODEL` | `qwen3.8-27b` | BFH's model for chat option B |
+| `BFH_THINK` | `false` | Reasoning pass before BFH's answers (slower) |
+| `BFH_CONCURRENCY` | `2` | Requests sent to BFH at once (a key allows 2) |
 | `RETRIEVAL_LEXICAL_WEIGHT` | `0` | Weight of keyword search next to meaning-based search (0 = off) |
 | `SOURCE_REFRESH_HOURS` | `24` | Re-reads the sources when older than this, only when the app has been idle for 10 minutes (0 = off) |
 | `HELVETISTART_SITE_PASSWORD` | *(unset)* | Team password; takes precedence over the file below |
@@ -205,15 +211,17 @@ The backend reads **real environment variables only**. It does not load a `.env`
 | `HELVETISTART_LOGIN_DAYS` | `30` | How long a student login lasts |
 | `CORS_ORIGINS` | *(empty)* | Other sites allowed to call the API (comma-separated); not needed normally |
 | `LIVE_STATUS_FILE` | *(empty)* | Idle status file for the live updater; set by `deploy/` |
+| `HELVETISTART_DB` | `server/data/app.db` | Where the database is (the tests use a throwaway one) |
 | `API_BASE` | `http://localhost:3001` | `npm run bench` only: which backend to test |
 | `BENCH_TARGET_SECONDS` | `120` | `npm run bench` only: slowest acceptable plan |
 
-Frontend (Vite): `PORT` (default `8443`) and `HELVETISTART_API` (where `/api` and `/__gate` are forwarded, default `http://localhost:3001`).
+Frontend (Vite): `PORT` (default `8443`), `HELVETISTART_API` (where `/api` and `/__gate` are forwarded, default `http://localhost:3001`) and `VITE_API_BASE` (an address put before every API call, for a frontend hosted apart from the backend; empty by default). `FIGMA_PUBLIC_URL` and `FIGMA_DEV_SERVER_HOST` come from the Figma Make template (the site's base path and the dev server's host) and aren't needed.
 
 **Git-ignored files** that you create yourself and must never commit:
 
 | File | Holds |
 |---|---|
+| `server/.env` | Settings for this machine, such as `BFH_API_KEY` (copy `server/.env.example`) |
 | `server/site_password.txt` | The team password (one line). With no password, there is no gate. |
 | `server/tester_codes.txt` | Tester codes, one per line; the last letter is the group (W, E, N) |
 | `deploy/config.local.sh` | Settings for the live copy on one machine only |
@@ -224,14 +232,15 @@ Frontend (Vite): `PORT` (default `8443`) and `HELVETISTART_API` (where `/api` an
 - **Team password.** With `server/site_password.txt` present, every page and API call needs it first, at `/__gate`. Ten wrong tries from one address mean a 1-minute wait. Behind Tailscale Funnel the real visitor address is used, so one tester can't lock out everyone.
 - **Tester codes.** Testers type a code instead of the password. They get the app and the questionnaire, but none of the team's tools (ingest, key-fact review, answer export). Each code entry becomes a participant number (T01, T02, …) with an anonymous account of its own. Testers don't see their group. Details are in [`server/README-user-test.md`](server/README-user-test.md).
 - **Student accounts.** Email and password, at least 8 characters. Five wrong passwords for one email lock it for 15 minutes. A user can only open their own profile, plan, chat and documents.
-- **What is stored.** Everything is in `server/data/app.db` on the machine running the backend: accounts, profiles, steps done, chat messages, the text and summary read from uploaded documents (not the files themselves), questionnaire answers, the knowledge base and stored plan steps.
-- **Where the AI runs.** All three models run in Ollama on the same machine. The only outgoing traffic is ingest fetching the public official pages.
+- **What is stored.** Everything is in `server/data/app.db` on the machine running the backend: accounts, profiles, steps done, chat messages, the text and summary read from uploaded documents (not the files themselves), questionnaire answers, the knowledge base and stored plan steps. The key that signs login cookies is kept apart, in `server/data/login.key`, so database backups don't contain it. A student can delete their account and everything stored with it in "My profile"; on the live copy, backups and log files older than 14 days are deleted. Logs never contain chat questions or document names.
+- **Where the AI runs.** All three models run in Ollama on the same machine: the plan, the document reader, the search and chat option A stay there.
+- **Chat option B (BFH's model).** Offered only when the server has `BFH_API_KEY`. The student picks it per question, and the chat marks it "not yet safe for personal data". With B, the question, the last few messages, the onboarding answers without the first name (citizenship, age, studies, arrival date…; never the email address) and the passages the answer comes from (also from attached documents) go to BFH's inference service. Swiss social security (AHV) numbers are replaced before sending. The plan and the document reader never use B.
+- **Other outgoing traffic.** The backend fetches the public official pages (ingest and the daily refresh). The two fonts are served by the app itself (`@fontsource` packages, `src/index.css`), so the browser contacts no font service.
 - **During the user test,** the app showed a demo notice asking testers to upload samples, not real ID documents or personal letters.
-
-> **Planned:** moving to a hosted model API is planned for the course's API week. This section will be updated then.
 
 ## Evaluation
 
+- **`npm run check`** (on every push, on GitHub, and before every deploy, by the live updater): the build, the type-check of both parts and the backend tests in `server/tests/`: the plan rules (the benchmark's 12 students, without the AI), the routes, the password gate, logins and tester codes, the chat's checks, citizenship, dates and the number check. No AI needed.
 - **`npm run bench`** builds plans for 13 fixed student profiles. It checks the right steps and forms, the required figures, that every step has a source, and timing (`BENCH_TARGET_SECONDS`).
 - **`npm run eval:retrieval`** asks 35 real student questions and checks whether a source holding the answer is in the top 3 passages.
 - **User-test questionnaire** (`src/feedback/Feedback.tsx`): SUS (0–100), TAM usefulness, ease of use and intention (1–5), trust items, and whether HelvetiStart helps with each of eight known problems.

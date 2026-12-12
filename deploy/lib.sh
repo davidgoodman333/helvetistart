@@ -41,7 +41,7 @@ short() { printf '%s' "${1:0:7}"; }
 
 ensure_dirs() {
   mkdir -p "$LOG_DIR" "$BACKUP_DIR" "$STATE_DIR" "$EXPORT_DIR"
-  chmod 700 "$BACKUP_DIR" "$EXPORT_DIR"
+  chmod 700 "$LOG_DIR" "$BACKUP_DIR" "$EXPORT_DIR"
   # Until deploy/.gitignore is on main, keep the run folders out of git in the live clone.
   local exclude="$LIVE_DIR/.git/info/exclude"
   case "$LIVE_RUN_DIR/" in
@@ -145,6 +145,9 @@ start_backend() {
     die "Port $API_PORT is already used by: $(lsof -nP -iTCP:"$API_PORT" -sTCP:LISTEN | tail -n +2 | awk '{print $1" pid "$2}' | head -1). Stop it first."
   fi
   [ -f "$LIVE_DIR/dist/index.html" ] || warn "$LIVE_DIR/dist is missing: the site would have no pages (npm run build in $LIVE_DIR)."
+  # A fresh backend.log for every start; the earlier one is kept as
+  # backend-<time>.log and deleted with the old backups (prune_backups).
+  if [ -s "$LOG_DIR/backend.log" ]; then mv "$LOG_DIR/backend.log" "$LOG_DIR/backend-$(date '+%Y%m%d-%H%M%S').log"; fi
   (
     cd "$SERVER_DIR"
     # One node process (tsx as a loader), Node 22, the decided settings.
@@ -312,4 +315,26 @@ backup_db() {
     return 1
   fi
   say "Database backed up: $dest ($(du -h "$dest" | cut -f1))"
+  prune_backups
+}
+
+# Deletes backups older than BACKUP_KEEP_DAYS (they hold students' personal
+# data, including deleted accounts), and log files from earlier runs as old.
+# Runs only after a new backup succeeded, so the newest backup always stays.
+prune_backups() {
+  local old
+  find "$LOG_DIR" -maxdepth 1 -type f \( -name 'backend-*.log' -o -name 'build-*.log' -o -name 'refresh-*.json' \
+    -o -name 'reingest-*.json' \) -mmin +$((BACKUP_KEEP_DAYS * 1440)) -exec rm -f {} +
+  old="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'app-*.db' -mmin +$((BACKUP_KEEP_DAYS * 1440)))"
+  [ -n "$old" ] || return 0
+  printf '%s\n' "$old" | while IFS= read -r file; do rm -f "$file"; done
+  say "Deleted $(printf '%s\n' "$old" | wc -l | tr -d ' ') backup(s) older than $BACKUP_KEEP_DAYS days."
+}
+
+# A backup when the newest one is older than BACKUP_EVERY_HOURS (or there is none).
+backup_if_due() {
+  local recent
+  recent="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'app-*.db' -mmin -$((BACKUP_EVERY_HOURS * 60)))"
+  [ -z "$recent" ] || return 0
+  backup_db daily
 }

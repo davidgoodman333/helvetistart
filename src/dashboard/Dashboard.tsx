@@ -35,6 +35,7 @@ export default function Dashboard({
   userId,
   onReset,
   onLogout,
+  onDeleteAccount,
   onSaveProfile,
   onRebuildPlan,
   onRetryPlan,
@@ -48,6 +49,7 @@ export default function Dashboard({
   userId: number | null;
   onReset: () => void;
   onLogout: () => void;
+  onDeleteAccount: () => Promise<void>;
   onSaveProfile: (draft: Profile) => Promise<void>;
   onRebuildPlan: () => void;
   onRetryPlan: () => void;
@@ -455,6 +457,7 @@ export default function Dashboard({
             userId={userId}
             onClose={() => setShowProfile(false)}
             onLogout={site.tester ? undefined : onLogout}
+            onDeleteAccount={site.tester ? undefined : onDeleteAccount}
             onSave={onSaveProfile}
             onRebuildPlan={() => {
               // Close the drawer so the student sees their plan being redone.

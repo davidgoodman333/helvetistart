@@ -5,51 +5,13 @@
 // so the assistant can find the parts that answer a question.
 // Files are kept only in the local SQLite database and can be deleted at any time.
 
-import { addColumnIfMissing, db } from "./db.js";
+import { db } from "./db.js";
 import { extractText as extractPdfPages, getDocumentProxy, renderPageAsImage } from "unpdf";
 import { chunkText } from "./knowledge.js";
 import { chat, embed, embedMany, EMBED_MODEL, stripThinking, VISION_MODEL } from "./llm.js";
 import { numbersSupported } from "./grounding.js";
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS user_documents (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    filename    TEXT NOT NULL,
-    mime        TEXT NOT NULL,
-    size        INTEGER NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'processing' CHECK (status IN ('processing', 'ready', 'failed')),
-    error       TEXT,
-    text        TEXT NOT NULL DEFAULT '',
-    doc_type    TEXT NOT NULL DEFAULT '',
-    summary     TEXT NOT NULL DEFAULT '',
-    key_details TEXT NOT NULL DEFAULT '[]',
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE INDEX IF NOT EXISTS user_documents_user ON user_documents (user_id, id);
-
-  CREATE TABLE IF NOT EXISTS user_document_chunks (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    document_id INTEGER NOT NULL REFERENCES user_documents(id) ON DELETE CASCADE,
-    chunk_index INTEGER NOT NULL,
-    text        TEXT NOT NULL,
-    embedding   TEXT NOT NULL,
-    embed_model TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS user_document_chunks_doc ON user_document_chunks (document_id);
-`);
-
-// An English title ("Invitation to register your residence"), the date by which
-// the document asks the student to act (YYYY-MM-DD, checked against the text)
-// and what is due then. `saved`: shown in the Documents section. A file shared
-// in the chat isn't, until the student chooses to keep it there.
-addColumnIfMissing("user_documents", "title", "TEXT NOT NULL DEFAULT ''");
-addColumnIfMissing("user_documents", "deadline", "TEXT NOT NULL DEFAULT ''");
-addColumnIfMissing("user_documents", "deadline_note", "TEXT NOT NULL DEFAULT ''");
-addColumnIfMissing("user_documents", "saved", "INTEGER NOT NULL DEFAULT 1");
-// 0 for a file with nothing to do with studying or living in Switzerland (a
-// photo of people, a meme): it isn't analysed further or searched.
-addColumnIfMissing("user_documents", "relevant", "INTEGER NOT NULL DEFAULT 1");
+// The tables (user_documents, user_document_chunks) are in migrations.ts.
 
 // A document still "processing" when the server stopped will never finish.
 db.prepare(
@@ -467,7 +429,8 @@ async function processDocument(id: number, kind: Kind, filename: string, bytes: 
     })();
   } catch (err) {
     const message = (err as Error).message;
-    console.warn(`Reading document ${id} (${filename}) failed: ${message}`);
+    // The id, not the file name: a name like "passport-alex-mueller.pdf" is personal data.
+    console.warn(`Reading document ${id} failed: ${message.slice(0, 200)}`);
     db.prepare("UPDATE user_documents SET status = 'failed', error = ? WHERE id = ?").run(
       /Local LLM|Embedding|fetch failed/i.test(message)
         ? "The local AI model couldn't read this file. Check that Ollama is running, then upload it again."

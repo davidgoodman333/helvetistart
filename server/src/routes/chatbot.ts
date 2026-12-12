@@ -122,7 +122,8 @@ chatbotRouter.post("/api/assistant", (req, res) => forStudent(async () => {
     if ("leak" in result) {
       // The model handed out its working material anyway: withhold it. The
       // sources stay available the normal way, as the linked list.
-      console.warn(`Chat answer withheld (${result.leak}). Question: ${question.slice(0, 120)}`);
+      // Never the question itself: it is the student's personal data, and logs aren't.
+      console.warn(`Chat answer withheld (${result.leak}).`);
       return res.json({ answer: PRIVATE_REPLY, sources: result.sources, model: chatModel(provider), tools: reply.toolsUsed });
     }
     // 4. Save the exchange.

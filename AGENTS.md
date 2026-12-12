@@ -26,6 +26,8 @@ Start with task-relevant files below. Only follow imports or inspect other files
 - `.mise.toml` - The Node.js version (22)
 - `server/src/index.ts` - Starts the backend; `server/src/app.ts` sets it up, and the API is in `server/src/routes/`, one file per part of the app (see README.md)
 - `server/tests/` - The backend tests (`npm test` in `server/`); add or update them when you change the backend
+- `docs/specs/data.md` - What personal data the app stores, why, for how long and who else gets it, with the rules and the tests that check them. Update it first when that changes; never log what a student wrote or uploaded
+- `server/src/migrations.ts` - Every database table. Change the database only by adding a new numbered migration at the end; never edit one that is already on `main`, and only add (columns, tables), never rename or remove what the running version reads, because a rollback restores the code, not the database
 
 ## Backend, developer password and user test
 

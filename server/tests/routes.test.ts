@@ -7,6 +7,7 @@ import { after, before, describe, test } from "node:test";
 import { client, startApp, testSettings } from "./helpers.js";
 
 testSettings();
+const { db } = await import("../src/db.js");
 const app = await startApp();
 after(() => app.close());
 
@@ -73,6 +74,14 @@ describe("accounts (routes/account.ts)", () => {
     assert.equal(res.body.profile.nationality, "Germany");
     assert.equal(res.body.profile.status, "EU / EFTA");
     assert.deepEqual(res.body.citizenship, { group: "EU / EFTA", country: "Germany" });
+  });
+
+  test("the email is kept only with the account, never copied into the profile", async () => {
+    // The browser sends the onboarding form with an email: it is ignored.
+    assert.equal((await call("PUT", `/api/profile/${id}`, { ...profile, email: "someone-else@example.com" })).status, 200);
+    const res = await call("GET", `/api/profile/${id}`);
+    assert.equal(res.body.profile.email, "lena@example.com", "the account's email");
+    assert.equal((db.prepare("SELECT email FROM profiles WHERE user_id = ?").get(id) as { email: string }).email, "");
   });
 
   test("another user's profile can't be opened", async () => {

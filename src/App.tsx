@@ -11,6 +11,7 @@ import {
   getSiteSession,
   loadSession,
   login,
+  deleteAccount,
   logout,
   Plan,
   saveProfile,
@@ -113,6 +114,18 @@ export default function App() {
   // "Log out": forget the login on this device and go back to the first screen.
   async function handleLogout() {
     await logout();
+    backToStart();
+  }
+
+  // "Delete my account": everything stored for the student goes; then, as after
+  // logging out, the first screen. Throws if the server refused, so "My profile"
+  // can say so and stay open.
+  async function handleDeleteAccount() {
+    await deleteAccount();
+    backToStart();
+  }
+
+  function backToStart() {
     planRun.current += 1; // ignore a plan that is still being built
     setUserId(null);
     setPlan(null);
@@ -293,6 +306,7 @@ export default function App() {
           userId={userId}
           onReset={() => setScreen("onboarding")}
           onLogout={handleLogout}
+          onDeleteAccount={handleDeleteAccount}
           onSaveProfile={handleSaveProfile}
           onRebuildPlan={() => buildPlan(profile, "update")}
           onRetryPlan={() => buildPlan(profile, plan && plan.stops.length > 0 ? "update" : "onboarding")}

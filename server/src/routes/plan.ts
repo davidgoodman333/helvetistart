@@ -150,14 +150,7 @@ planRouter.post("/api/plan/feedback", async (req, res) => {
 // --- Steps the student marked complete --------------------------------------
 // By the plan step's id (e.g. "isa"), not its position: a step stays done when
 // the plan is rebuilt after a profile change and steps move around.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS step_progress (
-    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    step_id      TEXT NOT NULL,
-    completed_at TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (user_id, step_id)
-  );
-`);
+// The table (step_progress) is in migrations.ts.
 
 planRouter.get("/api/steps-done/:userId", (req, res) => {
   const rows = db

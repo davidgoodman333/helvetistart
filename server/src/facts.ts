@@ -13,7 +13,7 @@
 // once someone approves it; a rejected value stays rejected until the source
 // says something different.
 
-import { addColumnIfMissing, db } from "./db.js";
+import { db } from "./db.js";
 import { afterStudents, chat, EMBED_MODEL, embedMany, EXTRACT_MODEL, stripThinking } from "./llm.js";
 import { retrieve, RetrievedChunk } from "./knowledge.js";
 import { numbersSupported, quantities, Quantity } from "./grounding.js";
@@ -164,19 +164,7 @@ export async function relevantFacts(question: string, facts: Fact[]): Promise<Fa
 
 // --- Storage -----------------------------------------------------------------
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS kb_facts (
-    question_id    TEXT PRIMARY KEY,
-    value          TEXT NOT NULL,
-    quote          TEXT NOT NULL,
-    title          TEXT NOT NULL,
-    url            TEXT NOT NULL,
-    extracted_at   TEXT NOT NULL DEFAULT (datetime('now')),
-    previous_value TEXT,
-    changed_at     TEXT
-  );
-`);
-addColumnIfMissing("kb_facts", "status", "TEXT NOT NULL DEFAULT 'pending'");
+// The table (kb_facts) is in migrations.ts.
 
 export type FactStatus = "pending" | "approved" | "rejected";
 

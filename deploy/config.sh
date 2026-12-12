@@ -17,6 +17,8 @@
 : "${UPDATE_EVERY_SECONDS:=120}"           # how often the updater looks for a new commit
 : "${IDLE_BEFORE_RESTART_SECONDS:=300}"    # a new version goes live only after this long without use
 : "${IDLE_GIVE_UP_SECONDS:=1800}"          # ... and the updater stops waiting after this long (retries later)
+: "${BACKUP_EVERY_HOURS:=24}"              # while live, the updater backs the database up this often (and before every update)
+: "${BACKUP_KEEP_DAYS:=14}"                # backups older than this are deleted after each new backup
 # LIVE_RUN_DIR (logs/, backups/, state/, exports/) defaults to $LIVE_DIR/deploy.
 
 # How Ollama is started (decided for an 18 GB Mac): one conversation at a

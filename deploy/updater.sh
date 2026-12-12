@@ -12,7 +12,9 @@
 # for IDLE_BEFORE_RESTART_SECONDS (giving up after IDLE_GIVE_UP_SECONDS, to retry
 # at a later check), then switches the live copy and restarts the backend; if
 # /api/health then fails, it rolls back. Afterwards it re-ingests the knowledge
-# files that changed. server/data/, site_password.txt and tester_codes.txt are
+# files that changed. The database is backed up before every switch and once
+# every BACKUP_EVERY_HOURS (lib.sh: backup_db, which also deletes backups older
+# than BACKUP_KEEP_DAYS). server/data/, site_password.txt and tester_codes.txt are
 # never touched (git ignores them, and the updater never runs git clean there).
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -106,6 +108,13 @@ after_switch() {
 switch_to() {
   local target="$1" current="$2"
   say "$(stamp) switching $(short "$current") -> $(short "$target")"
+  # A new version may change the database's structure when it starts
+  # (server/src/migrations.ts), and a rollback brings back the code, not the
+  # data: so a backup first, and no update without one.
+  if ! backup_db "before-$(short "$target")"; then
+    result "the backup before $(short "$target") FAILED: not switching; still on $(short "$current")"
+    return 0
+  fi
   echo "$current" >"$STATE_DIR/previous-commit"
   rsync -a --delete "$LIVE_DIR/dist/" "$STATE_DIR/dist.previous/"
   if ! git -C "$LIVE_DIR" checkout --quiet --detach "$target"; then
@@ -138,6 +147,8 @@ switch_to() {
 once() {
   check_tools
   ensure_dirs
+  # The daily backup, also while frozen (a freeze stops updates, not backups).
+  backup_if_due || say "$(stamp) the daily backup FAILED; trying again at the next check"
   if is_frozen; then
     result "frozen (since $(cat "$STATE_DIR/frozen")): no updates"
     return 0

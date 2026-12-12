@@ -69,14 +69,7 @@ type Stored = {
   open: Partial<Record<(typeof OPEN)[number], string>>;
 };
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS test_responses (
-    participant  TEXT NOT NULL,                       -- T01 ... (table testers); '' for the team outside the test
-    test_group   TEXT NOT NULL,                       -- W, E or N from the entrance code; '' outside the test
-    answers      TEXT NOT NULL,                       -- JSON: {"likert": {...}, "choices": {...}, "open": {...}}
-    submitted_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
+// The table (test_responses) is in migrations.ts.
 
 export function saveResponse(participant: string, group: string, answers: Stored) {
   db.transaction(() => {

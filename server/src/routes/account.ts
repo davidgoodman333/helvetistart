@@ -74,7 +74,7 @@ accountRouter.post("/api/login", (req, res) => {
     const info = db.prepare("INSERT INTO users (email, password_hash) VALUES (?, ?)").run(email, hash);
     const id = Number(info.lastInsertRowid);
     // create an empty profile row so later reads always find something
-    db.prepare("INSERT INTO profiles (user_id, email) VALUES (?, ?)").run(id, email);
+    db.prepare("INSERT INTO profiles (user_id) VALUES (?)").run(id);
     user = { id, email, password_hash: hash };
   } else if (!tester && !user.password_hash) {
     // An account from before passwords: this is its password from now on.
@@ -90,17 +90,32 @@ accountRouter.post("/api/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
+// --- Delete my account ("My profile") -----------------------------------------
+// Deletes the logged-in student's account and, through ON DELETE CASCADE, their
+// profile, steps done, chat, and documents with their text. Only the student's
+// own account: the id comes from the login cookie, never from the request.
+// Copies in the live copy's database backups (deploy/backups/) go when those
+// are deleted, after 14 days (BACKUP_KEEP_DAYS in deploy/config.sh).
+accountRouter.delete("/api/account", (req, res) => {
+  const userId = auth.currentUserId(req);
+  if (!userId) return res.status(401).json({ error: "Log in first." });
+  db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  auth.logOut(res);
+  res.json({ ok: true });
+});
+
 // --- Profile: read ----------------------------------------------------------
 accountRouter.get("/api/profile/:userId", (req, res) => {
   const userId = Number(req.params.userId);
   const profile = db
     .prepare(
-      `SELECT email, first_name AS firstName, nationality, age, status,
-              university, degree, canton, arrival,
-              plans_to_work AS plansToWork, stay_length AS stayLength,
-              municipality, housing_status AS housingStatus,
-              health_coverage AS healthCoverage
-         FROM profiles WHERE user_id = ?`,
+      // The email comes from the account (users), the one place it is kept.
+      `SELECT u.email, p.first_name AS firstName, p.nationality, p.age, p.status,
+              p.university, p.degree, p.canton, p.arrival,
+              p.plans_to_work AS plansToWork, p.stay_length AS stayLength,
+              p.municipality, p.housing_status AS housingStatus,
+              p.health_coverage AS healthCoverage
+         FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?`,
     )
     .get(userId) as Record<string, unknown> | undefined;
 
@@ -124,16 +139,18 @@ accountRouter.put("/api/profile/:userId", (req, res) => {
   const exists = db.prepare("SELECT id FROM users WHERE id = ?").get(userId);
   if (!exists) return res.status(404).json({ error: "User not found." });
 
+  // An email in the body is ignored: it is kept only with the account (users),
+  // which login decides, so the profile can never hold a different one.
   const b = req.body ?? {};
   db.prepare(
     `INSERT INTO profiles
-       (user_id, email, first_name, nationality, age, status, university, degree, canton, arrival,
+       (user_id, first_name, nationality, age, status, university, degree, canton, arrival,
         plans_to_work, stay_length, municipality, housing_status, health_coverage, updated_at)
      VALUES
-       (@user_id, @email, @first_name, @nationality, @age, @status, @university, @degree, @canton, @arrival,
+       (@user_id, @first_name, @nationality, @age, @status, @university, @degree, @canton, @arrival,
         @plans_to_work, @stay_length, @municipality, @housing_status, @health_coverage, datetime('now'))
      ON CONFLICT(user_id) DO UPDATE SET
-       email=excluded.email, first_name=excluded.first_name, nationality=excluded.nationality,
+       first_name=excluded.first_name, nationality=excluded.nationality,
        age=excluded.age, status=excluded.status, university=excluded.university,
        degree=excluded.degree, canton=excluded.canton, arrival=excluded.arrival,
        plans_to_work=excluded.plans_to_work, stay_length=excluded.stay_length,
@@ -142,7 +159,6 @@ accountRouter.put("/api/profile/:userId", (req, res) => {
        updated_at=datetime('now')`,
   ).run({
     user_id: userId,
-    email: String(b.email ?? ""),
     first_name: String(b.firstName ?? ""),
     nationality: String(b.nationality ?? ""),
     age: String(b.age ?? ""),

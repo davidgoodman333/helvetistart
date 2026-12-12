@@ -189,6 +189,13 @@ export async function logout(): Promise<void> {
   await fetch(`${API_BASE}/api/logout`, { method: "POST", credentials: "same-origin" }).catch(() => undefined);
 }
 
+/** Delete the logged-in student's account and everything stored with it (server/src/routes/account.ts). */
+export async function deleteAccount(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/account`, { method: "DELETE", credentials: "same-origin" });
+  if (!res.ok) throw new Error(`Deleting the account failed (${res.status}).`);
+  clearSession();
+}
+
 export function clearSession(): void {
   try {
     localStorage.removeItem(SESSION_KEY);

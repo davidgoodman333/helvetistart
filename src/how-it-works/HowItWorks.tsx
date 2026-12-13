@@ -110,7 +110,7 @@ export default function HowItWorks({
         </p>
       ),
       where: "HelvetiStart’s server",
-      ai: "None",
+      ai: "Not used in this step",
       stored: "Email address, password hash, login cookie on your device",
     },
     {
@@ -127,7 +127,7 @@ export default function HowItWorks({
         </p>
       ),
       where: "HelvetiStart’s server",
-      ai: "None",
+      ai: "Not used in this step",
       stored: "Your profile",
     },
     {
@@ -343,7 +343,7 @@ export default function HowItWorks({
         </>
       ),
       where: "HelvetiStart’s server",
-      ai: "None",
+      ai: "Not used in this step",
       stored: "Account, profile, progress, conversation, documents",
     },
     {

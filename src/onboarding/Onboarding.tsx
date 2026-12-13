@@ -404,8 +404,8 @@ export default function Onboarding({
                       . Nothing is sold, shared or used to train AI.
                       {bfhChat &&
                         " Only chat questions you choose to send to BFH’s model leave the server, without your name."}{" "}
-                      You can clear your chat and delete documents at any time; to delete your account, ask the
-                      HelvetiStart team.{" "}
+                      You can clear your chat and delete documents at any time, and delete your whole account in
+                      “My profile”.{" "}
                       <a className="how-link" href={HOW_IT_WORKS_URL}>
                         How HelvetiStart works
                       </a>

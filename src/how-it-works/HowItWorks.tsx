@@ -331,13 +331,14 @@ export default function HowItWorks({
           <p>
             Everything above is kept in one database on HelvetiStart’s server: your account, profile, plan progress,
             conversation and documents. Nothing is sold or shared, and there is no advertising or tracking. Data leaves
-            the server only when you choose model B in the chat, as described above. The app’s fonts are loaded from
-            Google Fonts, so Google sees your IP address when a page opens.
+            the server only when you choose model B in the chat, as described above. The app’s fonts come from
+            HelvetiStart’s own server, so no font service sees your visit.
           </p>
           <p>
-            You can clear your conversation and delete documents yourself. Deleting your whole account can’t be done in
-            the app yet: ask the HelvetiStart team, who will delete it. In the user test, your answers to the feedback
-            questions are kept under a participant code, without your name.
+            You can clear your conversation and delete documents yourself. In “My profile” you can also delete your
+            whole account: your profile, plan progress, conversation and documents are deleted at once. On the live
+            server, copies in its backups are deleted with those backups after 14 days. In the user test, your answers
+            to the feedback questions are kept under a participant code, without your name.
           </p>
         </>
       ),

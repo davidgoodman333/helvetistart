@@ -43,3 +43,7 @@ __pycache__/
 
 # Personal editor setups (VS Code workspaces)
 *.code-workspace
+
+# The course report: it will hold the live link and the password for the
+# graders, so it stays on our machines and is never pushed
+docs/report-paper/

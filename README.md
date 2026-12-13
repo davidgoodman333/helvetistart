@@ -97,7 +97,7 @@ The project began as a Figma Make template. That is where `.figma/`, `AGENTS.md`
 | `server/knowledge/` | Coordinator notes. `bfh/` holds eleven notes from the BFH International Office's material. |
 | `server/scripts/` | `plan-bench.ts`, `retrieval-eval.ts`, `facts-review.ts` (see [Scripts](#scripts)). |
 | `deploy/` | Scripts for running the live copy from a laptop, and its runbook [`deploy/README.md`](deploy/README.md). |
-| `docs/` | [`AI-WORKFLOW.md`](docs/AI-WORKFLOW.md), [`REPRODUCE-LOCAL.md`](docs/REPRODUCE-LOCAL.md), `interviews/` (the student, expert and user-test workbooks, the interviewee info sheet, and the sample letters for the user test) and `report-paper/` (the course report, Word). |
+| `docs/` | [`AI-WORKFLOW.md`](docs/AI-WORKFLOW.md), [`REPRODUCE-LOCAL.md`](docs/REPRODUCE-LOCAL.md), `interviews/` (the student, expert and user-test workbooks, the interviewee info sheet, and the sample letters for the user test) and `report-paper/` (the course report, Word: git-ignored, because it holds the live link and its password). |
 | `.figma/make/site.json` | The page's title, language and "don't index" setting, which the build puts into `index.html` (`vite.config.ts`). Left from the Figma Make template the project started from. |
 
 ## Quick start (development)
